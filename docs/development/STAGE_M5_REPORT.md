@@ -1,7 +1,7 @@
 # SmartQA 最终阶段开发报告（M5：阿里云模型接入与整体收尾）
 
 - 项目：SmartQA 智慧问答系统
-- 分支：`qt`（`main` / `dev` 未修改）
+- 分支：`qt`（`main` / `dev` 未修改）；阶段起始 HEAD `629709e`，阶段提交 `4078895`
 - 阶段范围：收尾核查、阿里云百炼真实适配器、本地 HTTP 桩验证、真实 API 门控、整体验收
 - 相关交付物：
   - `backend/src/main/java/com/example/springboot/model/aliyun/`（适配器源码，5 个类）
@@ -145,7 +145,7 @@ adapter=aliyun + 配置齐全               → AliyunDashScopeModelClient
 
 | 提交 | 内容 |
 |---|---|
-| 本次提交 | `feat(qt): add aliyun dashscope model adapter with local http stub tests`（适配器 5 类 + 桩 2 类 + 图谱夹具 + 文档 3 份 + `application.yml` 协议项） |
+| `4078895` | `feat(qt): add aliyun dashscope model adapter with local http stub tests`（18 文件，+2288/−27）：适配器 5 类 + 桩服务器与 20 项桩测试 + 装配规则 4 项新增断言 + 图谱夹具 + 文档 3 份 + `application.yml` 协议项 + M1–M4 报告修正 |
 
 历史提交核对结果见 `STAGE_M1_M4_REPORT.md` 第九节（本阶段已修正）。
 
