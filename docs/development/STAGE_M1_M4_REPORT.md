@@ -379,26 +379,34 @@ cd web && npm run build
 | 会话与审计数据归档 | **NOT_IMPLEMENTED** | 4 张新表只增不减，无 TTL / 分区 / 清理任务 |
 | 前端代码分割 | **NOT_IMPLEMENTED** | 两个 chunk 超 500 kB，构建有告警 |
 | 向量检索 | **未引入（任务书禁止）** | — |
-| `ApiSecurityIntegrationTest` 9 项 | **未在本轮执行** | 需独立启动后端进程；不计入通过数 |
+| `ApiSecurityIntegrationTest` 9 项 | **本阶段未执行，M5 已补齐** | 需独立启动后端进程；M5 在隔离环境（独立 MySQL/Neo4j + 临时账号）实测 9/9 通过，见 `STAGE_M5_FINAL_TEST_REPORT.md` 第二节 |
 
 ---
 
 ## 九、提交记录
 
+> **2026-12-03 修订**：本节原表述与实际提交历史不一致（漏记 `1063e9f`/`045ccbc`/`d7f3144`，
+> 并把 `629709e` 写成「本次待提交」）。下表已按 `git log --oneline qt` 逐条核对重写，
+> 提交哈希、标题与变更规模均取自 `git show --shortstat` 的真实输出。
+
 | 提交 | 内容 |
 |---|---|
+| `1063e9f` | `feat(qt): implement unified QA flow and evidence framework`（26 文件，+2957/−87） |
+| `045ccbc` | `docs(qt): confirm QA retrieval order and record stage 2 acceptance`（2 文件，+289/−8） |
+| `d7f3144` | `feat(qt): implement RAG evidence gate and model adapter`（28 文件，+3734/−20） |
 | `2a8fee0` | `feat(qt): align retrieval vocabulary and enhance graph evidence (M1/M3)`（14 文件，+1302/−156） |
 | `9350086` | `feat(qt): add multi-turn sessions, reliability fallback and DB migration (M2/M4)`（39 文件，+3642/−60） |
-| `509f866` | `test(qt): add HTTP contract and legacy feature compatibility tests`（2 文件） |
-| 本次待提交 | 文档 3 份 + 枚举注释修正 |
+| `509f866` | `test(qt): add HTTP contract and legacy feature compatibility tests`（2 文件，+443/−0） |
+| `629709e` | `docs(qt): add M1-M4 stage report, API, migration and deployment docs`（7 文件，+1219/−10，当前 HEAD） |
 
 ---
 
 ## 十、下一步
 
-1. 启动后端进程后执行 `ApiSecurityIntegrationTest` 9 项，把跳过项转为真实通过；
-2. 接入真实阿里云 API：新增独立供应商适配器、复用 `ModelClient`、
-   Key 只从后端环境变量读取、测试真实调用/超时/限流/错误响应，
-   严格区分真实与 Mock 模式；
+1. ~~启动后端进程后执行 `ApiSecurityIntegrationTest` 9 项，把跳过项转为真实通过~~ → **M5 已完成（隔离环境 9/9 PASS）**；
+2. ~~接入真实阿里云 API：新增独立供应商适配器~~ → **M5 已完成适配器与桩验证**；
+   真实调用仍 **BLOCKED**，需用户在本机配置 endpoint / model / key 后执行；
 3. 前端 chunk 拆分（`manualChunks`），消除体积告警；
 4. 会话与审计数据的归档策略（分区或定时归档到历史表）。
+
+> 后续内容见 `docs/development/STAGE_M5_REPORT.md` 与 `STAGE_M5_FINAL_TEST_REPORT.md`。

@@ -21,13 +21,21 @@ public class ModelProperties {
   /** 是否启用模型生成；默认 false，关闭时系统仍可用本地知识库正常回答。 */
   private boolean enabled = false;
 
-  /** 适配器类型：disabled / mock；真实协议确定后再增加取值，当前不做任何供应商实现。 */
+  /** 适配器类型：disabled / mock / aliyun（真实供应商适配器，需同时提供地址、模型、凭据）。 */
   private String adapter = "disabled";
 
-  /** 服务地址占位：未确定协议前保持为空，不填虚构地址。 */
+  /**
+   * 真实供应商调用协议：当前仅 {@code openai-compatible}（阿里云百炼兼容模式）有实现。
+   *
+   * <p>把协议做成配置项、而不是在代码里假定一种格式，是因为协议本身尚未与真实账号联调确认；
+   * 取值无法识别或选择了未实现的协议时，装配层会 fail-closed 到 disabled，不会「将就着发请求」。
+   */
+  private String protocol = "openai-compatible";
+
+  /** 服务地址：仅真实适配器使用，默认留空（不填虚构地址）。 */
   private String baseUrl = "";
 
-  /** 模型名称占位：未确定模型前保持为空，不填虚构产品名。 */
+  /** 模型名称：仅真实适配器使用，默认留空（不填虚构产品名）。 */
   private String model = "";
 
   /** 凭据：仅允许由环境变量注入，禁止落库、禁止回显。 */
@@ -50,6 +58,35 @@ public class ModelProperties {
     return "mock".equalsIgnoreCase(adapter == null ? "" : adapter.trim());
   }
 
+  /** 是否显式选择了阿里云真实适配器。 */
+  public boolean isAliyunAdapter() {
+    return "aliyun".equalsIgnoreCase(adapter == null ? "" : adapter.trim());
+  }
+
+  /** 真实适配器是否具备最小可用配置（地址 + 模型 + 凭据），缺任意一项都不允许发起真实请求。 */
+  public boolean isRealAdapterReady() {
+    return !isBlank(baseUrl) && !isBlank(model) && hasApiKey();
+  }
+
+  /** 缺失的配置项名称（用于告警文案，不含任何配置值）。 */
+  public String missingRealAdapterFields() {
+    StringBuilder builder = new StringBuilder();
+    if (isBlank(baseUrl)) {
+      builder.append("LLM_BASE_URL ");
+    }
+    if (isBlank(model)) {
+      builder.append("LLM_MODEL ");
+    }
+    if (!hasApiKey()) {
+      builder.append("LLM_API_KEY ");
+    }
+    return builder.toString().trim();
+  }
+
+  private static boolean isBlank(String value) {
+    return value == null || value.trim().isEmpty();
+  }
+
   /** 交给 ModelRequest 的调用预算（毫秒），已做上下界收敛。 */
   public long effectiveTimeoutMs() {
     return Math.min(callBudgetMs, readTimeoutMs);
@@ -69,6 +106,15 @@ public class ModelProperties {
 
   public void setAdapter(String adapter) {
     this.adapter = adapter == null || adapter.trim().isEmpty() ? "disabled" : adapter.trim();
+  }
+
+  public String getProtocol() {
+    return protocol;
+  }
+
+  public void setProtocol(String protocol) {
+    this.protocol = protocol == null || protocol.trim().isEmpty()
+        ? "openai-compatible" : protocol.trim();
   }
 
   public String getBaseUrl() {
@@ -143,6 +189,7 @@ public class ModelProperties {
   @Override
   public String toString() {
     return "ModelProperties{enabled=" + enabled + ", adapter=" + adapter
+        + ", protocol=" + protocol
         + ", model=" + (model == null || model.isBlank() ? "<unset>" : model)
         + ", baseUrl=" + (baseUrl == null || baseUrl.isBlank() ? "<unset>" : "<configured>")
         + ", apiKey=" + (hasApiKey() ? "<configured>" : "<unset>")

@@ -35,24 +35,31 @@ smartqa:
     max-size-bytes: ${SMARTQA_IMPORT_MAX_BYTES:5242880}
 
 # ============================================================
-# 模型适配层（第三阶段）
+# 模型适配层（第三阶段 + 最终阶段：阿里云真实适配器）
 # ------------------------------------------------------------
 # 默认什么都不接：enabled=false + adapter=disabled。
 # 关闭时系统仍可用本地知识库正常回答：
 #   - 有完整标准答案 → DIRECT（不调用模型）；
 #   - 有充分证据但需要生成 → 明确返回 LLM_DISABLED；
 #   - 证据不足 → INSUFFICIENT。
-# adapter 当前只支持 disabled / mock。真实供应商协议未确定前不提供实现，
-# 也不要填任何产品名或地址占位值。
+# adapter 取值：disabled / mock / aliyun
+#   - mock    → MockModelClient，结果恒为 modelMode=MOCK，不代表真实大模型输出；
+#   - aliyun  → 阿里云百炼真实适配器，结果恒为 modelMode=REAL；
+#               必须同时提供 BASE_URL + MODEL + API_KEY，缺任一项会 fail-closed 到 disabled，
+#               不会发起真实请求，也不会悄悄退回 Mock。
+# 协议是配置项而不是硬编码：llm.protocol 目前只实现 openai-compatible（百炼兼容模式），
+# 未确认的原生协议（dashscope-native）只登记取值，选了会被拒绝装配。
 #   LLM_ENABLED       是否启用模型生成，默认 false
-#   LLM_ADAPTER       disabled | mock
-#   LLM_BASE_URL      服务地址（仅真实适配器使用，当前留空）
-#   LLM_MODEL         模型名称（仅真实适配器使用，当前留空）
+#   LLM_ADAPTER       disabled | mock | aliyun
+#   LLM_PROTOCOL      真实适配器协议，默认 openai-compatible
+#   LLM_BASE_URL      真实适配器服务地址（例如占位 https://<your-endpoint>/compatible-mode/v1）
+#   LLM_MODEL         模型名称（部署环境注入，代码中不写死）
 #   LLM_API_KEY       凭据，只能通过环境变量注入；禁止落库、禁止回显、禁止进日志
 # ============================================================
 llm:
   enabled: ${LLM_ENABLED:false}
   adapter: ${LLM_ADAPTER:disabled}
+  protocol: ${LLM_PROTOCOL:openai-compatible}
   base-url: ${LLM_BASE_URL:}
   model: ${LLM_MODEL:}
   api-key: ${LLM_API_KEY:}
