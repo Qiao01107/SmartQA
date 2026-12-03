@@ -193,28 +193,46 @@ class RagRecallEvaluationTest {
     long unexpectedHit = outcomes.stream().filter(o -> "UNEXPECTED_HIT".equals(o.verdict()))
         .count();
 
-    long traceable = outcomes.stream()
+    // 统计口径修正（M1）：一律按「实际返回的 Evidence 记录」计数，不按题目数、不跨题去重。
+    // - totalEvidenceRecords：本次评估实际返回的证据记录总数；
+    // - distinctEvidenceRecords：逐题内部去重后的证据记录数（同一题重复返回才算重复）；
+    // - blankSourceIdRecords：sourceId 为空的证据记录数（必须为 0 才算可追溯）；
+    // - casesWithEvidence：真正返回过证据的题目数（无证据题不参与可追溯率分母）。
+    long totalEvidenceRecords = outcomes.stream().mapToLong(EvalOutcome::evidenceCount).sum();
+    long distinctEvidenceRecords = outcomes.stream()
+        .mapToLong(o -> o.evidenceIds().stream().distinct().count()).sum();
+    long blankSourceIdRecords = outcomes.stream()
+        .flatMap(o -> o.sourceIds().stream())
+        .filter(id -> id == null || id.isBlank())
+        .count();
+    long casesWithEvidence = outcomes.stream().filter(o -> o.evidenceCount() > 0).count();
+    long traceableCases = outcomes.stream()
+        .filter(o -> o.evidenceCount() > 0)
         .filter(o -> o.sourceIds().stream().noneMatch(id -> id == null || id.isBlank()))
         .count();
-    long totalDistinct = outcomes.stream().flatMap(o -> o.evidenceIds().stream()).distinct().count();
-    long totalEvidence = outcomes.stream().mapToLong(EvalOutcome::evidenceCount).sum();
 
     StringBuilder builder = new StringBuilder();
-    builder.append("===== RAG 召回评估结果 =====\n");
+    builder.append("===== RAG 召回评估结果（M1 重测）=====\n");
     builder.append("总题数: ").append(outcomes.size()).append('\n');
     builder.append("标准问题命中: ").append(standardHit).append('/').append(standardTotal)
-        .append('\n');
+        .append("（").append(rate(standardHit, standardTotal)).append("）\n");
     builder.append("改写问题命中: ").append(rewriteHit).append('/').append(rewriteTotal)
-        .append('\n');
+        .append("（").append(rate(rewriteHit, rewriteTotal)).append("）\n");
     builder.append("无证据题目正确返回 INSUFFICIENT: ").append(correctInsufficient).append('/')
-        .append(noEvidenceTotal).append('\n');
+        .append(noEvidenceTotal).append("（").append(rate(correctInsufficient, noEvidenceTotal))
+        .append("）\n");
+    builder.append("无证据误召回: ").append(falseRecall).append('/').append(noEvidenceTotal)
+        .append("（误召回率 ").append(rate(falseRecall, noEvidenceTotal)).append("）\n");
     builder.append("改写预期漏检（词法限制，已确认）: ").append(expectedMiss).append('\n');
     builder.append("预期漏检但实际命中: ").append(unexpectedHit).append('\n');
-    builder.append("无证据误召回: ").append(falseRecall).append('\n');
-    builder.append("证据带真实 sourceId 的题数: ").append(traceable).append('/')
-        .append(outcomes.size()).append('\n');
-    builder.append("证据去重: 返回 ").append(totalEvidence).append(" 条，去重后 ")
-        .append(totalDistinct).append(" 条\n");
+    builder.append("--- 证据记录口径（按实际 Evidence 记录统计）---\n");
+    builder.append("实际返回证据记录: ").append(totalEvidenceRecords).append(" 条\n");
+    builder.append("逐题去重后证据记录: ").append(distinctEvidenceRecords).append(" 条\n");
+    builder.append("同题重复证据记录: ").append(totalEvidenceRecords - distinctEvidenceRecords)
+        .append(" 条\n");
+    builder.append("sourceId 为空的证据记录: ").append(blankSourceIdRecords).append(" 条\n");
+    builder.append("有证据且 sourceId 全部可追溯的题数: ").append(traceableCases).append('/')
+        .append(casesWithEvidence).append('\n');
     builder.append("单轮证据上限(8)违反次数: ")
         .append(outcomes.stream().filter(o -> o.evidenceCount() > 8).count()).append('\n');
     builder.append("\n--- 逐题结果 ---\n");
@@ -225,7 +243,8 @@ class RagRecallEvaluationTest {
           .append(outcome.testCase().expectedSource().isEmpty() ? "-"
               : outcome.testCase().expectedSource())
           .append(" 实际 ").append(outcome.actualSource().isEmpty() ? "-" : outcome.actualSource())
-          .append(" | ").append(outcome.verdict()).append('\n');
+          .append(" | 证据 ").append(outcome.evidenceCount()).append(" 条 | ")
+          .append(outcome.verdict()).append('\n');
     }
     List<String> failures = outcomes.stream()
         .filter(o -> "MISS".equals(o.verdict()) || "MISS_RECALL".equals(o.verdict())
@@ -239,6 +258,14 @@ class RagRecallEvaluationTest {
       failures.forEach(item -> builder.append(item).append('\n'));
     }
     return builder.toString();
+  }
+
+  /** 百分比，保留一位小数；分母为 0 时返回 n/a，避免出现 0/0 的假指标。 */
+  private String rate(long hit, long total) {
+    if (total <= 0) {
+      return "n/a";
+    }
+    return String.format(java.util.Locale.ROOT, "%.1f%%", hit * 100.0 / total);
   }
 
   private String escape(String text) {

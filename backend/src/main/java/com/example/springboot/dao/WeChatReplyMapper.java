@@ -35,4 +35,12 @@ public interface WeChatReplyMapper {
   /** 取模板候选（仅包含指向有效 FAQ 的模板），带上限。 */
   List<QuestionTemplate> findActiveTemplates(@Param("limit") int limit);
 
+  /**
+   * 取有效 FAQ 候选，供「归一化后精确匹配」使用（M1）。
+   *
+   * <p>归一化（去标点/全角转半角）在 Java 侧完成，SQL 只负责按启用状态与答案非空过滤，
+   * 避免在 SQL 里堆 REPLACE 链导致字符集/索引问题。带上限防止整表扫描。
+   */
+  List<Question> findActiveQuestions(@Param("limit") int limit);
+
 }

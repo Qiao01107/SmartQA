@@ -43,6 +43,14 @@ public class Evidence {
   /** 来源原始快照：模板场景保留实际模板文本，图谱场景保留三元组原文，FAQ 场景保留标准问法。 */
   private String sourceSnapshot;
 
+  /**
+   * 图谱三元组（M3）。仅当 {@code sourceType=GRAPH} 时存在，其它来源为 null。
+   *
+   * <p>单独用结构化字段承载，而不是让调用方再解析 {@code sourceSnapshot}：
+   * 快照是给人看的，三元组是给程序核对「主语/关系/宾语是否真实」用的。
+   */
+  private GraphTriple triple;
+
   public Evidence() {
   }
 
@@ -130,5 +138,13 @@ public class Evidence {
 
   public void setSourceSnapshot(String sourceSnapshot) {
     this.sourceSnapshot = sourceSnapshot;
+  }
+
+  public GraphTriple getTriple() {
+    return triple;
+  }
+
+  public void setTriple(GraphTriple triple) {
+    this.triple = triple;
   }
 }

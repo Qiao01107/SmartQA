@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
@@ -16,10 +17,10 @@ import com.example.springboot.entity.Question;
 import com.example.springboot.entity.QuestionTemplate;
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.neo4j.driver.exceptions.ServiceUnavailableException;
@@ -46,8 +47,15 @@ class RetrievalServiceTest {
   @Mock
   private TokenizerService tokenizerService;
 
-  @InjectMocks
+  private final QueryNormalizer queryNormalizer = new QueryNormalizer();
+
   private RetrievalService retrievalService;
+
+  @BeforeEach
+  void setUp() {
+    retrievalService = new RetrievalService(weChatReplyMapper, graphEvidenceService, tokenizerService,
+        queryNormalizer);
+  }
 
   private void terms(String... terms) {
     when(tokenizerService.segment(anyString())).thenReturn(terms);
@@ -171,7 +179,7 @@ class RetrievalServiceTest {
   @DisplayName("图谱正常命中：证据来源含真实 bid 与关系标识")
   void graphHitProducesEvidenceWithRealIdentifiers() {
     terms("张三", "职称");
-    when(graphEvidenceService.retrieve(any(String[].class))).thenReturn(
+    when(graphEvidenceService.retrieve(anyList(), anyString())).thenReturn(
         List.of(graphEvidence("bid:1|rel:4:abc:0|bid:2", "张三的职称是教授")));
 
     RetrievalResult result = retrievalService.retrieve(QUESTION);
@@ -191,7 +199,7 @@ class RetrievalServiceTest {
     terms("计算机", "组成");
     when(weChatReplyMapper.findActiveQuestionByExact(QUESTION))
         .thenReturn(question(5, QUESTION, "计算机由硬件和软件组成", "1"));
-    when(graphEvidenceService.retrieve(any(String[].class)))
+    when(graphEvidenceService.retrieve(anyList(), anyString()))
         .thenThrow(new ServiceUnavailableException("neo4j down"));
 
     RetrievalResult result = retrievalService.retrieve(QUESTION);
@@ -225,7 +233,7 @@ class RetrievalServiceTest {
         .thenThrow(new IllegalStateException("db down"));
     when(weChatReplyMapper.findActiveTemplates(anyInt()))
         .thenThrow(new IllegalStateException("db down"));
-    when(graphEvidenceService.retrieve(any(String[].class)))
+    when(graphEvidenceService.retrieve(anyList(), anyString()))
         .thenThrow(new ServiceUnavailableException("neo4j down"));
 
     RetrievalResult result = retrievalService.retrieve(QUESTION);
@@ -260,7 +268,7 @@ class RetrievalServiceTest {
   void duplicateEvidenceIsDeduplicated() {
     terms("张三", "职称");
     String duplicated = "bid:1|rel:4:abc:0|bid:2";
-    when(graphEvidenceService.retrieve(any(String[].class))).thenReturn(
+    when(graphEvidenceService.retrieve(anyList(), anyString())).thenReturn(
         List.of(graphEvidence(duplicated, "张三的职称是教授"),
             graphEvidence(duplicated, "张三的职称是教授")));
 
@@ -277,7 +285,7 @@ class RetrievalServiceTest {
     for (int i = 1; i <= 20; i++) {
       many.add(graphEvidence("bid:1|rel:r" + i + "|bid:2", "张三的职称是教授" + i));
     }
-    when(graphEvidenceService.retrieve(any(String[].class))).thenReturn(many);
+    when(graphEvidenceService.retrieve(anyList(), anyString())).thenReturn(many);
 
     RetrievalResult result = retrievalService.retrieve(QUESTION);
 

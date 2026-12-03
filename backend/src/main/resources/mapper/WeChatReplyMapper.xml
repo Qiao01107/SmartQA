@@ -42,6 +42,17 @@
         LIMIT 1
     </select>
 
+    <!-- M1：归一化精确匹配的候选集。归一化在 Java 侧完成，这里只做有效性过滤与限流。 -->
+    <select id="findActiveQuestions" resultType="com.example.springboot.entity.Question">
+        SELECT id, question, answer, questionStatus
+        FROM question
+        WHERE questionStatus = '1'
+          AND answer IS NOT NULL
+          AND TRIM(answer) &lt;&gt; ''
+        ORDER BY id
+        LIMIT #{limit}
+    </select>
+
     <select id="findActiveTemplates" resultType="com.example.springboot.entity.QuestionTemplate">
         SELECT t.id AS id,
                t.questionTemplate AS questionTemplate,

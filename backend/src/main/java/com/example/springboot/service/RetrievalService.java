@@ -15,8 +15,10 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -57,6 +59,9 @@ public class RetrievalService {
   /** 单次模板检索的最大候选行数（旧实现是整表读，这里加显式上限）。 */
   private static final int MAX_TEMPLATES = 500;
 
+  /** 归一化精确匹配时最多扫描的有效 FAQ 条数。 */
+  private static final int MAX_FAQ_SCAN = 500;
+
   /** 单轮响应最多返回的证据条数。 */
   private static final int MAX_EVIDENCE = 8;
 
@@ -68,13 +73,16 @@ public class RetrievalService {
   private final WeChatReplyMapper weChatReplyMapper;
   private final GraphEvidenceService graphEvidenceService;
   private final TokenizerService tokenizerService;
+  private final QueryNormalizer queryNormalizer;
 
   public RetrievalService(WeChatReplyMapper weChatReplyMapper,
       GraphEvidenceService graphEvidenceService,
-      TokenizerService tokenizerService) {
+      TokenizerService tokenizerService,
+      QueryNormalizer queryNormalizer) {
     this.weChatReplyMapper = weChatReplyMapper;
     this.graphEvidenceService = graphEvidenceService;
     this.tokenizerService = tokenizerService;
+    this.queryNormalizer = queryNormalizer;
   }
 
   /**
@@ -89,21 +97,25 @@ public class RetrievalService {
     List<Evidence> collected = new ArrayList<>();
 
     // 1) 分词：模板匹配与图谱检索都依赖它；失败时这两源记为 FAILED，FAQ 精确匹配仍可继续。
-    String[] terms = null;
+    String[] rawTerms = null;
+    List<String> terms = List.of();
     try {
-      terms = tokenizerService.segment(question);
+      rawTerms = tokenizerService.segment(question);
+      // M1：归一化（去标点/全角转半角/领域同义词）后再匹配，解决复合词粒度不一致导致的漏检。
+      // 注意：这里只影响新问答链路，TokenizerService 对旧 /apart 链路的输出保持不变。
+      terms = queryNormalizer.terms(rawTerms);
     } catch (RuntimeException e) {
       log.warn("[检索] 分词失败，模板与图谱检索将不可用：{}", e.getClass().getSimpleName());
     }
 
-    // 2) FAQ 精确匹配
+    // 2) FAQ 精确匹配（原文优先；原文未命中且归一化后不同时，再做一次归一化精确匹配）
     retrieveFaq(question, collected, result);
 
     // 3) 问题模板加权匹配
     retrieveTemplate(terms, collected, result);
 
     // 4) 图谱一跳关系
-    retrieveGraph(terms, collected, result);
+    retrieveGraph(question, terms, collected, result);
 
     // 5) 去重、排序、限量后回填
     List<Evidence> finalEvidence = dedupAndLimit(collected);
@@ -128,8 +140,18 @@ public class RetrievalService {
 
   private void retrieveFaq(String question, List<Evidence> collected, RetrievalResult result) {
     Question faq;
+    String method = "MYSQL_FAQ_EXACT";
     try {
       faq = weChatReplyMapper.findActiveQuestionByExact(question);
+      if (faq == null) {
+        // M1：标点/全角差异（例如「计算机由什么组成？」）不应导致 FAQ 精确失配。
+        // 只在归一化后文本与原问题不同时才扫描，避免每次未命中都做一次全表比对。
+        String normalized = queryNormalizer.normalize(question);
+        if (!normalized.equals(question)) {
+          faq = findNormalizedExact(normalized);
+          method = "MYSQL_FAQ_NORMALIZED_EXACT";
+        }
+      }
     } catch (RuntimeException e) {
       // 不把异常伪装成「没有知识」：记 FAILED，由上层决定 ERROR。
       log.warn("[检索] FAQ 查询失败：{}", e.getClass().getSimpleName());
@@ -151,7 +173,7 @@ public class RetrievalService {
     evidence.setContent(faq.getAnswer().trim());
     // 精确匹配的召回分数是确定的 1.0（完全相等），可用于排序，不代表答案正确概率。
     evidence.setScore(1.0d);
-    evidence.setRetrievalMethod("MYSQL_FAQ_EXACT");
+    evidence.setRetrievalMethod(method);
     evidence.setSourceVersion(null);
     evidence.setSourceSnapshot(faq.getQuestion());
     collected.add(evidence);
@@ -162,17 +184,36 @@ public class RetrievalService {
     result.setAnswerSourceType(SOURCE_FAQ);
   }
 
-  private void retrieveTemplate(String[] terms, List<Evidence> collected, RetrievalResult result) {
-    if (terms == null) {
+  /** 在有效 FAQ 中按归一化文本精确匹配（去标点/全角半角差异），仍然要求「完全相等」。 */
+  private Question findNormalizedExact(String normalized) {
+    if (normalized == null || normalized.isEmpty()) {
+      return null;
+    }
+    List<Question> candidates = weChatReplyMapper.findActiveQuestions(MAX_FAQ_SCAN);
+    for (Question candidate : candidates) {
+      if (candidate == null || candidate.getQuestion() == null) {
+        continue;
+      }
+      if (normalized.equals(queryNormalizer.normalize(candidate.getQuestion()))) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  private void retrieveTemplate(List<String> terms, List<Evidence> collected,
+      RetrievalResult result) {
+    if (terms.isEmpty()) {
       result.getSources().add(RetrievalSource.failed(SOURCE_TEMPLATE, "分词不可用，模板匹配未执行"));
       return;
     }
     try {
       List<QuestionTemplate> templates = weChatReplyMapper.findActiveTemplates(MAX_TEMPLATES);
+      Set<String> vocabulary = templateVocabulary(templates);
       QuestionTemplate best = null;
       double bestWeight = 0;
       for (QuestionTemplate template : templates) {
-        double weight = scoreTemplate(template, terms);
+        double weight = scoreTemplate(template, terms, vocabulary);
         if (weight > bestWeight) {
           bestWeight = weight;
           best = template;
@@ -211,13 +252,14 @@ public class RetrievalService {
     }
   }
 
-  private void retrieveGraph(String[] terms, List<Evidence> collected, RetrievalResult result) {
-    if (terms == null) {
+  private void retrieveGraph(String question, List<String> terms, List<Evidence> collected,
+      RetrievalResult result) {
+    if (terms.isEmpty()) {
       result.getSources().add(RetrievalSource.failed(SOURCE_GRAPH, "分词不可用，图谱检索未执行"));
       return;
     }
     try {
-      List<Evidence> graphEvidence = graphEvidenceService.retrieve(terms);
+      List<Evidence> graphEvidence = graphEvidenceService.retrieve(terms, question);
       if (graphEvidence == null || graphEvidence.isEmpty()) {
         result.getSources().add(RetrievalSource.empty(SOURCE_GRAPH, "图谱无匹配的关系"));
         return;
@@ -231,11 +273,39 @@ public class RetrievalService {
     }
   }
 
+  /** 模板词表：所有模板分项的词（去掉 {@code _权重}），用于复合词拆解对齐。 */
+  private Set<String> templateVocabulary(List<QuestionTemplate> templates) {
+    Set<String> vocabulary = new LinkedHashSet<>();
+    for (QuestionTemplate template : templates) {
+      if (template == null || isBlank(template.getQuestionTemplate())) {
+        continue;
+      }
+      for (String item : template.getQuestionTemplate().split("#")) {
+        String[] split = item.split("_");
+        if (split.length < 2) {
+          continue;
+        }
+        String word = queryNormalizer.canonical(split[0]);
+        if (word != null) {
+          vocabulary.add(word);
+        }
+      }
+    }
+    return vocabulary;
+  }
+
   /**
-   * 模板加权打分：与既有实现同一套规则（{@code #} 分项、{@code _} 分「词_权重」、命中累加），
-   * 差别只在于对脏数据做防御：缺权重段、权重非数字一律跳过该分项，不让整轮问答因一条坏模板崩掉。
+   * 模板加权打分：规则与既有实现一致（{@code #} 分项、{@code _} 分「词_权重」、命中累加、阈值 0.6），
+   * 差异只在于「命中」的判定改为词表对齐：
+   * <ol>
+   *   <li>词与某个分词完全相等（原有规则）；</li>
+   *   <li>词等于 2~3 个相邻分词的拼接（数据结构 = 数据 + 结构）；</li>
+   *   <li>某个分词可被完整拆解为模板词表内的词，且包含目标词（软件工程 = 软件 + 工程）。</li>
+   * </ol>
+   * 三条规则都由 {@link QueryNormalizer#matches} 以确定性方式实现，不使用模糊相似度。
    */
-  private double scoreTemplate(QuestionTemplate template, String[] terms) {
+  private double scoreTemplate(QuestionTemplate template, List<String> terms,
+      Set<String> vocabulary) {
     if (template == null || isBlank(template.getQuestionTemplate())) {
       return 0;
     }
@@ -254,10 +324,12 @@ public class RetrievalService {
       if (Double.isNaN(itemWeight) || Double.isInfinite(itemWeight)) {
         continue;
       }
-      for (String term : terms) {
-        if (split[0].equals(term)) {
-          weight += itemWeight;
-        }
+      String word = queryNormalizer.canonical(split[0]);
+      if (word == null) {
+        continue;
+      }
+      if (queryNormalizer.matches(word, terms, vocabulary)) {
+        weight += itemWeight;
       }
     }
     return weight;
