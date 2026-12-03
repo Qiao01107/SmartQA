@@ -175,7 +175,7 @@ QaController.ask
 
 三条关键取舍：
 
-1. **FAQ 优先于图谱**：`/apart` 的历史顺序是「图谱 → FAQ → 模板」，而统一问答把 FAQ 精确命中排在首位。理由是 DIRECT 语义要求「可靠标准答案」，人工维护的 FAQ 比同名节点的关系陈述更稳定。**旧 `/apart` 的顺序未改动**，两套链路的差异已在此显式记录，不改旧行为。
+1. **新旧接口检索顺序不同，且已确认保留差异**：统一问答的顺序是「FAQ → 问题模板 → Neo4j 图谱」，`/apart` 的顺序是「Neo4j → FAQ → 问题模板」。**该差异已获项目负责人确认（2026-12-03，方案 A），属最终定论，不再作为待确认事项**，也不需要为了统一代码而强行拉平两套顺序。详见第十一节。
 2. **图谱直接命中也是 DIRECT**：图谱返回的是真实三元组原文（如「张三的职称是教授」），不是模型生成，因此 `answerMode=DIRECT` 而非 `FALLBACK`。
 3. **混合失败不报 INSUFFICIENT**：只要存在 `FAILED` 且没拿到答案，一律 ERROR，避免把「依赖挂了」说成「知识库没有」。
 
@@ -189,7 +189,9 @@ QaController.ask
 mvn test
 ```
 
-结果：**Tests run: 78, Failures: 0, Errors: 0, Skipped: 10 — BUILD SUCCESS**
+结果（**后端已启动时**执行，2026-12-03 复测）：**Tests run: 78, Failures: 0, Errors: 0, Skipped: 8 — BUILD SUCCESS**
+
+> 首次提交时为 10 skipped（9 个权限集成用例全部跳过）。后续验收阶段启动后端并复测，其中 2 个用例由 BLOCKED 转为 PASS，故 skipped 降为 8。剩余 7 个仍因缺少测试账号凭证而 BLOCKED，详见第十一节。
 
 | 模块 | 用例 | 结果 |
 |---|---|---|
@@ -202,7 +204,7 @@ mvn test
 | `ExampleApplicationTests`（原有） | 1 | PASS（上下文加载通过，说明新 Bean 与 Mapper XML 均可正常解析） |
 | `TokenRevocationServiceTest`（原有） | 5 | PASS |
 | `ImportPathGuardTest`（原有） | 14 | PASS（1 skipped，原有条件跳过） |
-| `ApiSecurityIntegrationTest`（原有） | 9 | **SKIPPED × 9/BLOCKED**：需已启动的后端与真实测试账号，按原设计 `assumeTrue` 跳过，**不计入 PASS** |
+| `ApiSecurityIntegrationTest`（原有） | 9 | **2 PASS + 7 SKIPPED/BLOCKED**：后端启动后 `unauthenticatedAdminListReturns401`、`unauthenticatedCreateAdminReturns401` 真实通过；其余 7 个需测试账号凭证，按原设计 `assumeTrue` 跳过，**不计入 PASS** |
 
 任务书 20 项要求的覆盖对照：
 
@@ -256,14 +258,14 @@ mvn test
 | 1 | `queOne` 的计数器 `z` 跨 `j` 循环不清零，命中数可能算错（F-1） | `WeChatReplyService.queOne` | 修它会改变传统问答的匹配结果，任务书要求「不擅自调整匹配规则」 |
 | 2 | `addSearch` 的 `INSERT` 仍写在 `<select>` 标签内（F-5） | `WeChatReplyMapper.xml` | 语义错误但可执行，改动属旧 SQL 重排，风险大于收益 |
 | 3 | 图谱多跳路径、实体消歧、同名节点澄清 | 新链路 | 属阶段 5 范围，本阶段只做一跳 |
-| 4 | 图谱证据的 `elementId` 依赖 Neo4j 5 | `GraphEvidenceService` | 本机 Neo4j 未运行，**运行时未验证（NOT_VERIFIED）**；若实例为 4.x 需改用 `id(r)` |
+| 4 | 图谱证据的 `elementId` 依赖 Neo4j 5 | `GraphEvidenceService` | **已实测验证**：本机实例为 Neo4j `5.26.0`（community），`elementId()` 正常返回 `5:<uuid>:<n>` 形式标识，生产 Cypher 直接执行成功。约束保留：实例必须 ≥ 5.0，见第十一节 |
 | 5 | `fuzzyWords` 每轮问答读一次文件，`hanlp-data/` 无模糊词文件（NEW-14） | `TokenizerService` | 保持原语义；建议阶段 3 加缓存并补齐词典 |
 | 6 | 检索仍在 Mapper 层做全表/大候选读 | `findActiveTemplates` | 已加 `LIMIT 500`，真正的索引与分页需配合数据库前检（阶段 3） |
 
 ### 8.3 环境性阻塞
 
-- Neo4j 未运行：新链路图谱分支的真实连通性**未验证**（NOT_VERIFIED），已用 Mock 单测覆盖逻辑
-- `ApiSecurityIntegrationTest` 需运行中的后端：BLOCKED（原有条件，非本阶段引入）
+- ~~Neo4j 未运行~~ → **已解除**：Neo4j 5.26.0 容器已运行，图谱分支真实连通性已于 2026-12-03 实测通过（见第十一节）
+- `ApiSecurityIntegrationTest` 中 7 个用例仍需测试账号凭证：BLOCKED（原有条件，非本阶段引入）
 
 ---
 
@@ -273,7 +275,7 @@ mvn test
 2. **保持 `RetrievalService` 是唯一检索入口**：文档切片（若批准）应作为第四个来源接入，`SourceStatus` 与 `Evidence` 已能承载，不需要改 `QaService`。
 3. **会话与持久化按方案 E2 新建表**：不要复用 `chatting`（无主键、`content` 255、客户端可伪造 `speaker`）。`QaRequest` 目前刻意不接收 `conversationId`，阶段 4 再加时属新增字段，不破坏契约。
 4. **前端接入顺序**：先修 `request.js` 的错误码处理 → 再接 `/qa/ask` → 最后停用 `add_chatting` 双写，否则历史会出现重复轮次。
-5. **补齐运行时验证**：启动 Neo4j 后跑一次真实图谱问句，核对 `bid` 覆盖与 `elementId` 可用性；这是本阶段唯一未验证的运行路径。
+5. ~~补齐运行时验证：启动 Neo4j 后跑一次真实图谱问句~~ → **已完成**，见第十一节 11.2；后续只需在每次切换 Neo4j 实例时确认版本 ≥ 5.0。
 6. **公共响应/异常统一**：建议张睿鑫提供统一信封与全局异常处理后，由乔特把 `QaResponse` 作为 `data` 适配，一步收敛，避免两套响应长期并存。
 
 ---
@@ -285,7 +287,7 @@ mvn test
 [x] git status 显示只有本阶段文件（无 database / web / miniprogram 改动）
 [x] 未新增 Maven 依赖（pom.xml 零改动）
 [x] 已逐个 diff review，无调试残留（无 printStackTrace 新增、无常驻 TODO）
-[x] 已执行 mvn test：78 run / 0 failure / 0 error / 10 skipped（其中 9 为原有限制跳过，记 BLOCKED）
+[x] 已执行 mvn test：78 run / 0 failure / 0 error / 8 skipped（后端启动后复测，2 个权限用例由 BLOCKED 转 PASS，余 7 个记 BLOCKED）
 [x] 编译通过（mvn -o compile 与 mvn test 均 BUILD SUCCESS）
 [x] 逐路径 git add，未使用 git add .
 [x] git diff --cached --check 通过
@@ -294,3 +296,51 @@ mvn test
 [x] 已推送 origin/qt，git status 为 clean
 [x] 未合并到 dev 或 main
 ```
+
+---
+
+## 十一、业务规则确认与运行时验证（2026-12-03 验收轮）
+
+### 11.1 已确认的业务规则（项目负责人方案 A，最终定论）
+
+| 项 | 结论 | 状态 |
+|---|---|---|
+| 新接口 `POST /qa/ask`、`POST /qa/llm/ask` 检索顺序 | **FAQ → 问题模板 → Neo4j 知识图谱** | ✅ 已确认，**不再是待确认事项** |
+| 旧接口 `POST /apart` 检索顺序 | **Neo4j → FAQ → 问题模板** | ✅ 已确认（保持基线行为） |
+| 是否统一两套顺序 | **不统一**，禁止为统一代码而强行拉平 | ✅ 已确认 |
+| 匹配规则与阈值 | FAQ、模板、图谱的匹配规则与阈值一律不变（模板阈值仍为 `0.6`） | ✅ 未改动 |
+| 各来源状态与 Evidence | 两套链路各自保留独立来源状态与可核验证据 | ✅ 已实现 |
+
+代码落点（本次未修改任何代码，仅确认现状与要求一致）：
+
+- 新链路：`RetrievalService.retrieve()` 依次调用 `retrieveFaq()` → `retrieveTemplate()` → `retrieveGraph()`（第 100/103/106 行）。
+- 旧链路：`WeChatReplyService.apart()` 先走图谱分支（`countNum`/`que`/`queOne`/`interrogativeQue`），图谱无命中才回落 `queTwo()`（FAQ）与 `queThree()`（模板）。
+
+### 11.2 运行时验证结果（真实环境，非 Mock）
+
+环境：Java 21.0.11、MySQL 8.0.46、**Neo4j 5.26.0（community，容器 `smartqa-neo4j` 运行中）**、后端 8081 已启动。
+
+| # | 验证项 | 方法 | 结果 |
+|---|---|---|---|
+| 1 | Neo4j 实际版本 | `GET :7474` 返回 `"neo4j_version":"5.26.0"`；容器镜像 `neo4j:5.26.0` | **PASS**：满足 `elementId()` 的 ≥ 5.0 要求 |
+| 2 | `elementId()` 可用性 | 在实例上执行 `GraphEvidenceService` 的**同一条 Cypher**（含 `elementId(r)`、`LIMIT $limit`） | **PASS**：返回 `5:4b5a6bf6-64d7-4d91-8f7e-bfcb0e71fa6d:0` |
+| 3 | FAQ 命中 + Evidence | `POST /qa/ask {"question":"计算机由什么组成"}` | **PASS**：200 / SUCCESS / DIRECT；证据 `FAQ | 1 | MYSQL_FAQ_EXACT | score=1.0`，快照为原问题文本 |
+| 4 | 图谱命中 + Evidence | `POST /qa/ask {"question":"张三的职称是什么"}` | **PASS**：200 / SUCCESS / DIRECT，答案「张三的职称是教授」；`sourceId=bid:1\|rel:5:…:0\|bid:2`，`score=null` |
+| 5 | 无知识 → INSUFFICIENT | `{"question":"今天天气怎么样"}` | **PASS**：200 / INSUFFICIENT / `answerMode=null` / `INSUFFICIENT_EVIDENCE`，三源均 `EMPTY` |
+| 6 | 参数非法 | `{"question":"    "}` | **PASS**：400 / `INVALID_ARGUMENT`，`answer=null` |
+| 7 | 跨用户身份声明 | `{"userId":"13000000000"}`（令牌身份 `13700000099`） | **PASS**：403 `FORBIDDEN` |
+| 8 | 未认证访问 | 三端点均不带令牌 | **PASS**：`/qa/ask`、`/qa/llm/ask`、`/apart` 全部 **401（非 403）**，证明路由已正确登记 |
+| 9 | 别名一致性 | `POST /qa/llm/ask` | **PASS**：与 `/qa/ask` 同一逻辑，返回同构响应 |
+| 10 | 旧接口返回类型 | `POST /apart {"text":"张三的职称是什么"}` | **PASS**：`Content-Type: text/plain;charset=UTF-8`，裸字符串「张三的职称是教授」 |
+| 11 | 旧接口空输入 | `{"text":"    "}` 与 `{}`（缺字段） | **PASS**：均 200 + 「抱歉，暂无解答」，**不再 NPE/500** |
+| 12 | 旧接口回归 | 图谱命中、FAQ 命中、无命中三种问句 | **PASS**：结果与基线语义一致 |
+| 13 | 权限集成测试 | 后端运行时重跑 `ApiSecurityIntegrationTest` | **2 PASS / 7 SKIPPED**：2 个未认证用例真实通过；7 个仍缺测试账号凭证 |
+
+> 说明：验证用的 WECHAT_USER 令牌由本地按 `JWT_SECRET` 签发（有效期 15 分钟，仅用于本次验收），**未登录真实账号、未写任何用户数据**。唯一数据副作用是 `/apart` 按其既有业务逻辑向 `search_time` 写入 2 条热搜记录（「计算机由什么组成」「张三的职称是什么」，时间 2026-12-03 16:27），属该端点的设计行为，不是测试污染。
+
+### 11.3 保留的外部约束（不是缺陷，但部署必须满足）
+
+1. **Neo4j 必须 ≥ 5.0**：`elementId()` 是 5.0 引入的；若回退到基线期的 3.3.9 实例（旧数据卷仍存在），图谱分支会直接查询失败并被记为 `FAILED`，进而使 `/qa/ask` 返回 `ERROR`。`docker-compose.yml` 已固定 `neo4j:5.26.0`，请勿在未确认版本的情况下切换实例。
+2. **`elementId` 不是稳定业务 ID**：它内含存储实例 UUID，备份恢复/重建后会变化。因此图谱 `sourceId` 只用于「本次响应内定位到哪条关系」，不能跨库当主键引用；跨轮次比对请用 `bid` 与 `sourceSnapshot`。
+3. **模板 `sourceId` 形如 `1#bc64aa809dc0eb3a`**：`question_template` 表无主键（`id` 是指向 `question` 的外键，索引类型 `MUL`），因此用「真实 question.id + 模板内容指纹」定位。前半段是真实主键，后半段是内容哈希，**不是数据库记录 ID**，已在第五节显式标注。
+4. **`/qa/ask` 仅向 `ROLE_WECHAT_USER` 开放**：管理员调用会得到 403。这是沿用现有角色划分的结果，符合「继续使用项目现有 JWT 和角色权限」的要求。
