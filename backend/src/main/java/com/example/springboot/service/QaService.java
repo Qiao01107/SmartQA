@@ -51,8 +51,14 @@ import org.springframework.stereotype.Service;
  *   <li>无直接答案且证据不足（含证据矛盾）→ INSUFFICIENT，<b>不调用模型</b>。</li>
  * </ul>
  *
- * <p>本阶段<b>不做</b>：会话读取与持久化、多轮上下文、降级重试、真实供应商调用。
- * {@code AnswerMode.FALLBACK} 仍然只保留枚举值，不会被写入响应。
+ * <p>职责边界：本类只负责「一轮问题 → 一轮答案」，<b>不做</b>会话读取与持久化、
+ * 多轮上下文改写（由 {@code ConversationService} / {@code ContextResolver} 承担）、
+ * 真实供应商协议适配（由 {@code ModelClient} 实现承担）。
+ *
+ * <p>降级语义（M4）：模型调用失败但本地已有可用证据时，返回
+ * {@code AnswerMode.FALLBACK} + {@code ResultType.FALLBACK} + {@code degraded=true}，
+ * 正文以固定前缀标注「模型生成暂不可用，以下为知识库原文，未做推断」，
+ * <b>绝不</b>把降级结果标成 {@code GENERATED}。
  */
 @Service
 public class QaService {
