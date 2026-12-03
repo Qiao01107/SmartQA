@@ -61,19 +61,31 @@ public class WebLoginController {
   public ResponseEntity<Map<String, Object>> login(@RequestBody Map<String, Object> map) {
     String account = text(map.get("account"));
     String password = text(map.get("password"));
+    // 登录页选择的身份类型：密码校验通过后，再拿它与库中 adminType 比对。
+    // 它只是“以哪种身份登录”的声明，绝不能反过来决定权限——角色始终以库中 adminType 为准。
     String typeText = text(map.get("type"));
 
-    if (account.isEmpty() || password.isEmpty() || typeText.isEmpty()) {
+    if (account.isEmpty() || password.isEmpty()) {
       return ResponseEntity.badRequest()
-          .body(failure("账号、密码、身份类型都不能为空", "INVALID_ARGUMENT"));
+          .body(failure("账号和密码都不能为空", "INVALID_ARGUMENT"));
     }
-    char type = typeText.charAt(0);
 
-    WebUsers webUser = webLoginService.login(account, password, type);
+    WebUsers webUser = webLoginService.login(account, password);
     if (webUser == null) {
-      // 不区分“账号不存在”“身份类型不符”“密码错误”，避免账号枚举。
+      // 不区分“账号不存在”与“密码错误”，避免账号枚举。
       return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
           .body(failure("账号或密码错误", "INVALID_CREDENTIALS"));
+    }
+    if (!typeText.isEmpty() && typeText.charAt(0) != webUser.getAdminType()) {
+      // 密码已验证通过，这里只是“登录页声明的身份”与库中 adminType 不一致。
+      // 明确告知该切哪个身份，避免被误读成“密码错误”；角色本身仍以库中为准。
+      boolean isSuperAdmin = webUser.getAdminType() == '1';
+      log.info("[Login] 账号 {} 选择的身份({})与库中 adminType({}) 不一致，拒绝本次登录",
+          account, typeText, (int) webUser.getAdminType());
+      return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+          .body(failure(isSuperAdmin
+              ? "该账号是超级管理员，请选择「超级管理员」后登录"
+              : "该账号是普通管理员，请选择「普通管理员」后登录", "ROLE_MISMATCH"));
     }
 
     String role = Roles.fromAdminType(webUser.getAdminType());

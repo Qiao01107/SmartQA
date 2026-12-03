@@ -135,6 +135,8 @@ cp .env.example .env
 
 ## 五、启动指南
 
+> 每次启动的逐项勾选流程（含 Docker、依赖服务、环境检查、冒烟验证）见 **`docs/STARTUP_CHECKLIST.md`**。
+
 ### 5.1 后端（端口 8081）
 
 ```bash

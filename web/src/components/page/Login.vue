@@ -45,6 +45,8 @@ export default {
                 username: '',
                 password: ''
             },
+            // 登录身份：'0' 普通管理员，'1' 超级管理员。
+            // 仅用于校验“你打算以哪种身份登录”，最终角色仍由数据库 adminType 决定。
             radio: '1',
             rules: {
                 username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],

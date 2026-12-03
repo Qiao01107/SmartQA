@@ -28,18 +28,19 @@ public class WebLoginService {
   /**
    * 网页端登录：用 BCrypt 校验密码。
    *
-   * <p>同时校验登录页选择的身份类型与库中 adminType 一致，
-   * 避免“普通管理员勾选超级管理员”这种前端声明被直接信任。
+   * <p>只校验「账号 + 密码」，角色一律以库中的 {@code adminType} 为准。
+   * 登录页曾要求先选「普通管理员 / 超级管理员」，选错就提示“账号或密码错误”，
+   * 容易让人误判为密码问题；前端声明本就不应参与鉴权，故不再作为过滤条件。
    *
    * @return 校验通过的管理员；失败返回 null（调用方不得区分“账号不存在”与“密码错误”）
    */
-  public WebUsers login(String account, String password, char type) {
+  public WebUsers login(String account, String password) {
     if (account == null || password == null) {
       return null;
     }
     List<WebUsers> allWebUser = adminManageMapper.findAllWebUser();
     for (WebUsers i : allWebUser) {
-      if (!account.equals(i.getAccount()) || type != i.getAdminType()) {
+      if (!account.equals(i.getAccount())) {
         continue;
       }
       if (passwordEncoderUtil.matches(password, i.getPassword())) {
