@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.springboot.dao.ModelCallEventMapper">
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="eventId" keyColumn="event_id">
+        INSERT INTO model_call_event(request_id, session_id, provider, model_mode, status,
+                                     error_type, upstream_status, latency_ms, retry_count,
+                                     fallback_used, degraded_sources, created_at)
+        VALUES (#{requestId}, #{sessionId}, #{provider}, #{modelMode}, #{status},
+                #{errorType}, #{upstreamStatus}, #{latencyMs}, #{retryCount},
+                #{fallbackUsed}, #{degradedSources}, #{createdAt})
+    </insert>
+
+</mapper>

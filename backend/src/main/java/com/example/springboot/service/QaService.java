@@ -79,6 +79,12 @@ public class QaService {
   /** 模型返回了内容，但未通过真实性校验（伪造引用、未使用引用、空文本等）。 */
   public static final String ERROR_LLM_OUTPUT_REJECTED = "LLM_OUTPUT_REJECTED";
 
+  /** 降级回退前缀：明确告诉用户这不是模型生成的答案，而是知识库原文。 */
+  public static final String FALLBACK_PREFIX = "（模型生成暂不可用，以下为知识库原文，未做推断）";
+
+  /** 回退答案长度上限，避免把多条长证据拼成散文。 */
+  private static final int MAX_FALLBACK_LENGTH = 600;
+
   /**
    * 系统指令：与用户问题、检索证据分离传递。
    *
@@ -104,15 +110,17 @@ public class QaService {
   private final ModelClient modelClient;
   private final ModelProperties modelProperties;
   private final GeneratedAnswerValidator generatedAnswerValidator;
+  private final ReliabilityService reliabilityService;
 
   public QaService(RetrievalService retrievalService, EvidenceGateService evidenceGateService,
       ModelClient modelClient, ModelProperties modelProperties,
-      GeneratedAnswerValidator generatedAnswerValidator) {
+      GeneratedAnswerValidator generatedAnswerValidator, ReliabilityService reliabilityService) {
     this.retrievalService = retrievalService;
     this.evidenceGateService = evidenceGateService;
     this.modelClient = modelClient;
     this.modelProperties = modelProperties;
     this.generatedAnswerValidator = generatedAnswerValidator;
+    this.reliabilityService = reliabilityService;
   }
 
   /**
@@ -169,7 +177,8 @@ public class QaService {
     }
     // 分支二：证据充分但没有完整答案 → 生成（模型关闭时返回 LLM_DISABLED）。
     if (assessment.getDecision() == EvidenceDecision.GENERATE) {
-      return generate(requestId, question, retrieved, assessment);
+      return generate(requestId, question, retrieved, assessment,
+          request == null ? null : request.getSessionId());
     }
     // 分支三：证据不足（含证据矛盾）→ INSUFFICIENT，不调用模型。
     return insufficient(requestId, retrieved, assessment);
@@ -180,12 +189,22 @@ public class QaService {
    *
    * <p>注意：本方法只会在「没有可直接使用的完整答案，但证据充分」时被调用，
    * 不会为了增加模型调用次数把原本的 DIRECT 问题改造成生成。
+   *
+   * <p>M4：调用统一经过 {@link ReliabilityService}——只对临时故障重试一次且受预算约束；
+   * 失败后用<b>已经取得的有效证据原文</b>回退（标记 {@code answerMode=FALLBACK}、{@code degraded=true}），
+   * 绝不把系统异常包装成正常生成结果。
    */
   private QaResponse generate(String requestId, String question, RetrievalResult retrieved,
-      EvidenceAssessment assessment) {
+      EvidenceAssessment assessment, String sessionId) {
     List<Evidence> accepted = acceptedEvidence(retrieved, assessment);
+    List<String> failedSources = retrieved.failedSourceTypes();
 
     if (!modelProperties.isEnabled()) {
+      ModelResult disabled = ModelResult.failure(ModelMode.DISABLED, ModelErrorType.DISABLED,
+          "模型未启用", 0L, null);
+      reliabilityService.record(
+          new ReliabilityService.Attempt(disabled, 0, 0L, modelProperties.effectiveTimeoutMs()),
+          requestId, sessionId, modelProperties.getAdapter(), false, failedSources);
       return llmDisabled(requestId, retrieved, accepted,
           "已检索到可用证据，但当前未启用模型生成（llm.enabled=false），无法据此生成回答");
     }
@@ -193,27 +212,31 @@ public class QaService {
     ModelRequest modelRequest = new ModelRequest(requestId, question, SYSTEM_INSTRUCTION, accepted,
         new LinkedHashSet<>(assessment.getAcceptedEvidenceIds()), modelProperties.effectiveTimeoutMs());
 
-    ModelResult result;
-    try {
-      result = modelClient.generate(modelRequest);
-    } catch (RuntimeException e) {
-      // 实现方不应抛异常；万一抛了，也绝不能当成生成成功。
-      log.warn("[问答] 模型调用异常，requestId={}，类型={}", requestId, e.getClass().getSimpleName());
-      return generationFailed(requestId, retrieved, accepted, 503, ERROR_LLM_CALL_FAILED,
-          "模型调用异常");
-    }
+    ReliabilityService.Attempt attempt =
+        reliabilityService.call(modelClient, modelRequest, modelProperties);
+    ModelResult result = attempt.result();
 
     if (result == null || result.getErrorType() == ModelErrorType.DISABLED) {
       // 配置为启用但实现仍是禁用态：如实告知，不用 Mock 顶替。
       log.info("[问答] 模型未就绪，requestId={}，按 LLM_DISABLED 处理", requestId);
+      reliabilityService.record(attempt, requestId, sessionId, modelProperties.getAdapter(),
+          false, failedSources);
       return llmDisabled(requestId, retrieved, accepted,
           "已检索到可用证据，但模型能力当前未就绪，无法据此生成回答");
     }
 
     GenerationAudit audit = generatedAnswerValidator.audit(result, modelRequest);
     if (!audit.isValid()) {
-      log.warn("[问答] 生成结果被拒绝，requestId={}，原因={}，modelMode={}", requestId,
-          audit.getErrorCode(), result.getModelMode());
+      log.warn("[问答] 生成结果被拒绝，requestId={}，原因={}，modelMode={}，重试={}",
+          requestId, audit.getErrorCode(), result.getModelMode(), attempt.retryCount());
+      if (!accepted.isEmpty()) {
+        // 有真实证据时优先回退到知识库原文：比直接报错更有用，也不编造任何内容。
+        reliabilityService.record(attempt, requestId, sessionId, modelProperties.getAdapter(),
+            true, failedSources);
+        return fallback(requestId, retrieved, accepted, audit.getMessage());
+      }
+      reliabilityService.record(attempt, requestId, sessionId, modelProperties.getAdapter(),
+          false, failedSources);
       if (GenerationAudit.MODEL_CALL_FAILED.equals(audit.getErrorCode())) {
         return generationFailed(requestId, retrieved, accepted, 503, ERROR_LLM_CALL_FAILED,
             audit.getMessage());
@@ -222,7 +245,49 @@ public class QaService {
           audit.getMessage());
     }
 
+    reliabilityService.record(attempt, requestId, sessionId, modelProperties.getAdapter(),
+        false, failedSources);
     return generated(requestId, retrieved, result);
+  }
+
+  /**
+   * 降级回退：模型不可用时，用本轮已经通过门禁的有效证据原文作答。
+   *
+   * <p>这不是「假装成功」：{@code answerMode=FALLBACK}、{@code resultType=FALLBACK}、
+   * {@code degraded=true} 三个字段同时标明降级，答案正文前还有明确前缀，
+   * 且正文只拼接证据原文，不添加任何推断。
+   */
+  private QaResponse fallback(String requestId, RetrievalResult retrieved, List<Evidence> accepted,
+      String detail) {
+    StringBuilder builder = new StringBuilder(FALLBACK_PREFIX);
+    for (Evidence evidence : accepted) {
+      if (evidence.getContent() == null || evidence.getContent().isBlank()) {
+        continue;
+      }
+      String part = evidence.getContent().trim().replaceAll("[。；;\\s]+$", "");
+      if (builder.length() + part.length() + 2 > MAX_FALLBACK_LENGTH) {
+        break;
+      }
+      if (builder.length() > FALLBACK_PREFIX.length()) {
+        builder.append('；');
+      }
+      builder.append(part);
+    }
+    builder.append('。');
+
+    QaResponse response = base(requestId);
+    response.setCode(200);
+    response.setStatus(QaStatus.SUCCESS);
+    response.setAnswerMode(AnswerMode.FALLBACK);
+    response.setResultType(ResultType.FALLBACK);
+    response.setAnswer(builder.toString());
+    response.setEvidence(accepted);
+    response.setSources(retrieved.getSources());
+    response.setDegraded(true);
+    response.setDegradedSources(String.join(",", retrieved.failedSourceTypes()));
+    response.setMessage("模型生成不可用（" + detail + "），已回退为知识库原文，未做任何推断");
+    log.info("[问答] 已降级回退，requestId={}，证据 {} 条", requestId, accepted.size());
+    return response;
   }
 
   private QaResponse generated(String requestId, RetrievalResult retrieved, ModelResult result) {

@@ -55,7 +55,9 @@ class QaServiceTest {
     // 门禁与校验器使用真实实现，只 Mock 检索层与模型层：
     // 这样断言的是「给定检索结果，编排层必须得出的结论」。
     qaService = new QaService(retrievalService, new EvidenceGateService(), modelClient,
-        modelProperties, new GeneratedAnswerValidator());
+        modelProperties, new GeneratedAnswerValidator(),
+        new ReliabilityService(org.mockito.Mockito.mock(
+            com.example.springboot.dao.ModelCallEventMapper.class)));
   }
 
   private static QaRequest request(String question) {

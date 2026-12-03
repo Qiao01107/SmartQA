@@ -21,6 +21,9 @@ public enum ModelErrorType {
   /** 上游限流（HTTP 429）。 */
   RATE_LIMITED,
 
+  /** 网络连接失败（连接被拒、DNS 失败、连接被重置等）。属于可重试的临时故障。 */
+  NETWORK_ERROR,
+
   /** 上游服务端错误（HTTP 5xx）。 */
   UPSTREAM_SERVER_ERROR,
 

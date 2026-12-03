@@ -64,7 +64,9 @@ class QaServiceGenerationTest {
   }
 
   private QaService service() {
-    return new QaService(retrievalService, gate, modelClient, properties, validator);
+    return new QaService(retrievalService, gate, modelClient, properties, validator,
+        new ReliabilityService(org.mockito.Mockito.mock(
+            com.example.springboot.dao.ModelCallEventMapper.class)));
   }
 
   private static QaRequest request() {
@@ -231,51 +233,60 @@ class QaServiceGenerationTest {
   }
 
   @Test
-  @DisplayName("模型调用失败（超时）：不得伪装成生成成功")
-  void modelTimeoutIsNotSuccess() {
+  @DisplayName("模型超时：重试一次后仍失败 → 回退为知识库原文，绝不伪装成生成成功")
+  void modelTimeoutFallsBackToLocalEvidence() {
     properties.setEnabled(true);
     modelClient = new MockModelClient(MockScenario.TIMEOUT);
     when(retrievalService.retrieve(anyString())).thenReturn(evidenceWithoutDirectAnswer());
 
     QaResponse response = service().ask(request(), USER);
 
-    assertThat(response.getCode()).isEqualTo(503);
-    assertThat(response.getStatus()).isEqualTo(QaStatus.ERROR);
-    assertThat(response.getErrorCode()).isEqualTo(QaService.ERROR_LLM_CALL_FAILED);
-    assertThat(response.getAnswer()).isNull();
-    assertThat(response.getAnswerMode()).isNull();
+    // M4：模型失败不再直接把用户挡回去，而是用已取得的真实证据原文回退。
+    assertThat(response.getCode()).isEqualTo(200);
+    assertThat(response.getStatus()).isEqualTo(QaStatus.SUCCESS);
+    assertThat(response.getAnswerMode()).isEqualTo(AnswerMode.FALLBACK);
+    assertThat(response.getResultType()).isEqualTo(ResultType.FALLBACK);
+    assertThat(response.isDegraded()).isTrue();
+    assertThat(response.getAnswer()).startsWith(QaService.FALLBACK_PREFIX);
+    assertThat(response.getAnswer()).contains("张三的职称是教授");
+    // 关键：绝不能标成 GENERATED，也不能报告模型来源。
+    assertThat(response.getAnswerMode()).isNotEqualTo(AnswerMode.GENERATED);
+    assertThat(response.getModelMode()).isNull();
   }
 
   @Test
-  @DisplayName("模型 429：同样按调用失败处理，不产生回答")
-  void rateLimitIsNotSuccess() {
+  @DisplayName("模型 429：重试一次仍失败 → 回退为知识库原文，不产生伪造答案")
+  void rateLimitFallsBackToLocalEvidence() {
     properties.setEnabled(true);
     modelClient = new MockModelClient(MockScenario.RATE_LIMITED_429);
     when(retrievalService.retrieve(anyString())).thenReturn(evidenceWithoutDirectAnswer());
 
     QaResponse response = service().ask(request(), USER);
 
-    assertThat(response.getStatus()).isEqualTo(QaStatus.ERROR);
-    assertThat(response.getErrorCode()).isEqualTo(QaService.ERROR_LLM_CALL_FAILED);
-    assertThat(response.getAnswer()).isNull();
+    assertThat(response.getStatus()).isEqualTo(QaStatus.SUCCESS);
+    assertThat(response.getAnswerMode()).isEqualTo(AnswerMode.FALLBACK);
+    assertThat(response.isDegraded()).isTrue();
+    assertThat(response.getModelMode()).isNull();
+    assertThat(response.getAnswer()).contains("张三的职称是教授");
   }
 
   @Test
-  @DisplayName("上游空响应：按调用失败处理（503 + LLM_CALL_FAILED），不返回空答案冒充成功")
-  void emptyGenerationIsRejected() {
+  @DisplayName("上游空响应：不返回空答案冒充成功，改为知识库原文回退")
+  void emptyGenerationFallsBack() {
     properties.setEnabled(true);
     modelClient = new MockModelClient(MockScenario.EMPTY_RESPONSE);
     when(retrievalService.retrieve(anyString())).thenReturn(evidenceWithoutDirectAnswer());
 
     QaResponse response = service().ask(request(), USER);
 
-    assertThat(response.getStatus()).isEqualTo(QaStatus.ERROR);
-    assertThat(response.getErrorCode()).isEqualTo(QaService.ERROR_LLM_CALL_FAILED);
-    assertThat(response.getAnswer()).isNull();
+    assertThat(response.getStatus()).isEqualTo(QaStatus.SUCCESS);
+    assertThat(response.getAnswerMode()).isEqualTo(AnswerMode.FALLBACK);
+    assertThat(response.getAnswer()).isNotBlank().contains("张三的职称是教授");
+    assertThat(response.getAnswerMode()).isNotEqualTo(AnswerMode.GENERATED);
   }
 
   @Test
-  @DisplayName("伪造 Evidence ID：整条生成作废，不把虚假来源返回给用户")
+  @DisplayName("伪造 Evidence ID：整条生成作废，回退答案中不得出现伪造来源")
   void forgedCitationIsRejected() {
     properties.setEnabled(true);
     modelClient = new MockModelClient(MockScenario.FORGED_EVIDENCE_ID);
@@ -283,14 +294,16 @@ class QaServiceGenerationTest {
 
     QaResponse response = service().ask(request(), USER);
 
-    assertThat(response.getStatus()).isEqualTo(QaStatus.ERROR);
-    assertThat(response.getErrorCode()).isEqualTo(QaService.ERROR_LLM_OUTPUT_REJECTED);
-    assertThat(response.getAnswer()).isNull();
+    assertThat(response.getAnswerMode()).isEqualTo(AnswerMode.FALLBACK);
     assertThat(response.getModelMode()).isNull();
+    // 伪造的 EV-FORGED-0001 绝不能出现在返回的证据或正文里。
+    assertThat(response.getEvidence()).extracting(Evidence::getEvidenceId)
+        .containsExactly("EV-G1", "EV-G2");
+    assertThat(response.getAnswer()).doesNotContain(MockModelClient.FORGED_EVIDENCE_ID);
   }
 
   @Test
-  @DisplayName("空生成结果：即使 success=true 也必须被拒绝")
+  @DisplayName("空生成结果：即使 success=true 也必须被拒绝，改为知识库原文回退")
   void blankAnswerIsRejected() {
     properties.setEnabled(true);
     modelClient = new MockModelClient() {
@@ -303,14 +316,14 @@ class QaServiceGenerationTest {
 
     QaResponse response = service().ask(request(), USER);
 
-    assertThat(response.getStatus()).isEqualTo(QaStatus.ERROR);
-    assertThat(response.getErrorCode()).isEqualTo(QaService.ERROR_LLM_OUTPUT_REJECTED);
-    assertThat(response.getAnswer()).isNull();
+    assertThat(response.getAnswerMode()).isEqualTo(AnswerMode.FALLBACK);
+    assertThat(response.getAnswer()).isNotBlank().contains("张三的职称是教授");
+    assertThat(response.getAnswerMode()).isNotEqualTo(AnswerMode.GENERATED);
   }
 
   @Test
-  @DisplayName("模型异常抛出：按调用失败处理，不冒泡成 500")
-  void modelExceptionBecomesCallFailure() {
+  @DisplayName("模型异常抛出：不冒泡成 500，降级为知识库原文")
+  void modelExceptionFallsBack() {
     properties.setEnabled(true);
     modelClient = new ModelClient() {
       @Override
@@ -322,9 +335,12 @@ class QaServiceGenerationTest {
 
     QaResponse response = service().ask(request(), USER);
 
-    assertThat(response.getCode()).isEqualTo(503);
-    assertThat(response.getErrorCode()).isEqualTo(QaService.ERROR_LLM_CALL_FAILED);
-    assertThat(response.getStatus()).isEqualTo(QaStatus.ERROR);
+    assertThat(response.getCode()).isEqualTo(200);
+    assertThat(response.getStatus()).isEqualTo(QaStatus.SUCCESS);
+    assertThat(response.getAnswerMode()).isEqualTo(AnswerMode.FALLBACK);
+    assertThat(response.isDegraded()).isTrue();
+    // 异常信息不得出现在用户可见文案里。
+    assertThat(response.getMessage()).doesNotContain("upstream exploded");
   }
 
   @Test

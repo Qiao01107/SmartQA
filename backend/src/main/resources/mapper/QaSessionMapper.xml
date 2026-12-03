@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.springboot.dao.QaSessionMapper">
+
+    <!-- M2：会话表。列名与 Java 字段不同名，统一用 AS 别名显式映射，
+         不依赖 mapUnderscoreToCamelCase 全局配置（避免影响既有 Mapper）。 -->
+    <resultMap id="QaSessionMap" type="com.example.springboot.entity.QaSession">
+        <id property="sessionId" column="sessionId"/>
+        <result property="ownerId" column="ownerId"/>
+        <result property="status" column="status"/>
+        <result property="title" column="title"/>
+        <result property="turnCount" column="turnCount"/>
+        <result property="contextEpoch" column="contextEpoch"/>
+        <result property="contextResetAt" column="contextResetAt"/>
+        <result property="createdAt" column="createdAt"/>
+        <result property="updatedAt" column="updatedAt"/>
+        <result property="lastActiveAt" column="lastActiveAt"/>
+        <result property="closedAt" column="closedAt"/>
+        <result property="version" column="version"/>
+    </resultMap>
+
+    <sql id="columns">
+        session_id AS sessionId, owner_id AS ownerId, status, title, turn_count AS turnCount,
+        context_epoch AS contextEpoch, context_reset_at AS contextResetAt, created_at AS createdAt,
+        updated_at AS updatedAt, last_active_at AS lastActiveAt, closed_at AS closedAt, version
+    </sql>
+
+    <insert id="insert">
+        INSERT INTO qa_session(session_id, owner_id, status, title, turn_count, context_epoch,
+                               context_reset_at, created_at, updated_at, last_active_at, closed_at, version)
+        VALUES (#{sessionId}, #{ownerId}, #{status}, #{title}, #{turnCount}, #{contextEpoch},
+                #{contextResetAt}, #{createdAt}, #{updatedAt}, #{lastActiveAt}, #{closedAt}, #{version})
+    </insert>
+
+    <select id="findBySessionId" resultMap="QaSessionMap">
+        SELECT <include refid="columns"/> FROM qa_session WHERE session_id = #{sessionId} LIMIT 1
+    </select>
+
+    <select id="findActiveByOwner" resultMap="QaSessionMap">
+        SELECT <include refid="columns"/>
+        FROM qa_session
+        WHERE owner_id = #{ownerId} AND status = 'ACTIVE'
+        ORDER BY last_active_at DESC, created_at DESC
+        LIMIT 1
+    </select>
+
+    <select id="findByOwner" resultMap="QaSessionMap">
+        SELECT <include refid="columns"/>
+        FROM qa_session
+        WHERE owner_id = #{ownerId}
+        ORDER BY last_active_at DESC, created_at DESC
+        LIMIT #{limit}
+    </select>
+
+    <!-- 乐观锁：version 不匹配时影响行数为 0，服务层据此重试或放弃。 -->
+    <update id="touch">
+        UPDATE qa_session
+        SET turn_count = turn_count + 1,
+            last_active_at = #{now},
+            updated_at = #{now},
+            version = version + 1
+        WHERE session_id = #{sessionId} AND version = #{version} AND status = 'ACTIVE'
+    </update>
+
+    <update id="resetContext">
+        UPDATE qa_session
+        SET context_epoch = context_epoch + 1,
+            context_reset_at = #{now},
+            updated_at = #{now},
+            last_active_at = #{now},
+            version = version + 1
+        WHERE session_id = #{sessionId} AND version = #{version} AND status = 'ACTIVE'
+    </update>
+
+    <update id="close">
+        UPDATE qa_session
+        SET status = 'CLOSED',
+            closed_at = #{now},
+            updated_at = #{now},
+            version = version + 1
+        WHERE session_id = #{sessionId} AND version = #{version} AND status = 'ACTIVE'
+    </update>
+
+    <update id="fillTitleIfEmpty">
+        UPDATE qa_session
+        SET title = #{title}
+        WHERE session_id = #{sessionId} AND (title IS NULL OR TRIM(title) = '')
+    </update>
+
+</mapper>

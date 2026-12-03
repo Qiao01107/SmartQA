@@ -55,7 +55,9 @@ class GeneratePathControlledEvidenceTest {
   private final EvidenceGateService gate = new EvidenceGateService();
 
   private QaService service() {
-    return new QaService(retrievalService, gate, new MockModelClient(), properties, validator);
+    return new QaService(retrievalService, gate, new MockModelClient(), properties, validator,
+        new ReliabilityService(org.mockito.Mockito.mock(
+            com.example.springboot.dao.ModelCallEventMapper.class)));
   }
 
   /** 两条真实 FAQ 证据（sourceId=1、2），但没有完整直答。 */

@@ -23,6 +23,14 @@ public class QaRequest {
   /** 客户端自声明的用户标识，仅用于与令牌身份比对。 */
   private String userId;
 
+  /**
+   * 会话 ID（M2，可选）。
+   *
+   * <p>为空时保持单轮无状态行为（与第二阶段完全一致）；
+   * 非空时必须属于当前登录用户，否则 403/404。
+   */
+  private String sessionId;
+
   public QaRequest() {
   }
 
@@ -63,5 +71,13 @@ public class QaRequest {
 
   public void setUserId(String userId) {
     this.userId = userId;
+  }
+
+  public String getSessionId() {
+    return sessionId;
+  }
+
+  public void setSessionId(String sessionId) {
+    this.sessionId = sessionId;
   }
 }

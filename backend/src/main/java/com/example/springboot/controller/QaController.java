@@ -3,7 +3,7 @@ package com.example.springboot.controller;
 import com.example.springboot.dto.QaRequest;
 import com.example.springboot.dto.QaResponse;
 import com.example.springboot.security.AuthContext;
-import com.example.springboot.service.QaService;
+import com.example.springboot.service.ConversationService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -12,11 +12,14 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 统一问答入口。
  *
- * <p>两条路径映射到<b>同一个</b> {@link QaService#ask}，不存在两套问答逻辑：
+ * <p>两条路径映射到<b>同一个</b> {@link ConversationService#ask}，不存在两套问答逻辑：
  * <ul>
  *   <li>{@code POST /qa/ask}：主契约；</li>
  *   <li>{@code POST /qa/llm/ask}：需求文档 T 约定的别名，行为完全一致。</li>
  * </ul>
+ *
+ * <p>请求带 {@code sessionId} 时走多轮会话（M2）；不带时保持第二阶段单轮行为，
+ * 不写任何会话数据，旧客户端零感知。
  *
  * <p>路径不带 {@code /api} 前缀：与现有 79 个端点一致，Web 端由 Vite 代理剥离 {@code /api}，
  * 小程序直连 8081 时也不需要该前缀。
@@ -30,10 +33,10 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class QaController {
 
-  private final QaService qaService;
+  private final ConversationService conversationService;
 
-  public QaController(QaService qaService) {
-    this.qaService = qaService;
+  public QaController(ConversationService conversationService) {
+    this.conversationService = conversationService;
   }
 
   /**
@@ -46,7 +49,7 @@ public class QaController {
   public ResponseEntity<QaResponse> ask(@RequestBody(required = false) QaRequest request) {
     // 未认证 → 401；身份声明与令牌不一致 → 403，均由安全层统一序列化。
     String userId = AuthContext.requireSelf(request == null ? null : request.getUserId());
-    QaResponse response = qaService.ask(request, userId);
+    QaResponse response = conversationService.ask(request, userId);
     return ResponseEntity.status(response.getCode()).body(response);
   }
 }

@@ -14,7 +14,7 @@ import com.example.springboot.dto.QaStatus;
 import com.example.springboot.dto.ResultType;
 import com.example.springboot.security.AuthPrincipal;
 import com.example.springboot.security.Roles;
-import com.example.springboot.service.QaService;
+import com.example.springboot.service.ConversationService;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -43,7 +43,7 @@ class QaControllerTest {
   private static final String PHONE = "13800000000";
 
   @Mock
-  private QaService qaService;
+  private ConversationService conversationService;
 
   @InjectMocks
   private QaController qaController;
@@ -85,7 +85,7 @@ class QaControllerTest {
   @DisplayName("已认证用户提问：返回 200 与统一响应体")
   void returnsOkForAuthenticatedUser() {
     authenticate(PHONE);
-    when(qaService.ask(any(QaRequest.class), eq(PHONE))).thenReturn(successResponse());
+    when(conversationService.ask(any(QaRequest.class), eq(PHONE))).thenReturn(successResponse());
 
     ResponseEntity<QaResponse> entity =
         qaController.ask(new QaRequest("计算机由什么组成", "req-1", false, null));
@@ -101,7 +101,7 @@ class QaControllerTest {
   void rejectsUnauthenticated() {
     assertThatThrownBy(() -> qaController.ask(new QaRequest("计算机由什么组成", "req-1", false, null)))
         .isInstanceOf(AuthenticationCredentialsNotFoundException.class);
-    verify(qaService, never()).ask(any(), any());
+    verify(conversationService, never()).ask(any(), any());
   }
 
   @Test
@@ -112,7 +112,7 @@ class QaControllerTest {
     assertThatThrownBy(
         () -> qaController.ask(new QaRequest("计算机由什么组成", "req-1", false, "13900000000")))
         .isInstanceOf(AccessDeniedException.class);
-    verify(qaService, never()).ask(any(), any());
+    verify(conversationService, never()).ask(any(), any());
   }
 
   @Test
@@ -123,7 +123,7 @@ class QaControllerTest {
     response.setCode(503);
     response.setStatus(QaStatus.ERROR);
     response.setResultType(ResultType.ERROR);
-    when(qaService.ask(any(), eq(PHONE))).thenReturn(response);
+    when(conversationService.ask(any(), eq(PHONE))).thenReturn(response);
 
     ResponseEntity<QaResponse> entity = qaController.ask(null);
 
@@ -139,7 +139,7 @@ class QaControllerTest {
     QaResponse response = new QaResponse();
     response.setCode(400);
     response.setStatus(QaStatus.ERROR);
-    when(qaService.ask(null, PHONE)).thenReturn(response);
+    when(conversationService.ask(null, PHONE)).thenReturn(response);
 
     ResponseEntity<QaResponse> entity = qaController.ask(null);
 

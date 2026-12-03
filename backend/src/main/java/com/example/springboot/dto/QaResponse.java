@@ -51,6 +51,24 @@ public class QaResponse {
 
   private List<RetrievalSource> sources = new ArrayList<>();
 
+  /** 本轮所属会话（M2）；无会话时为 null，保持第二阶段契约不变。 */
+  private String sessionId;
+
+  /** 本轮助手消息 ID（M2）；无会话时为 null。 */
+  private Long messageId;
+
+  /** 指代消解后实际用于检索的问题（M2）；未改写时与原问题一致，无会话时为 null。 */
+  private String resolvedQuestion;
+
+  /** 本轮是否发生过上下文改写（M2）。 */
+  private Boolean rewriteApplied;
+
+  /** 是否发生降级回退（M4）：模型不可用时用本地知识原文作答。 */
+  private boolean degraded;
+
+  /** 本轮不可用的知识源（M4），逗号分隔；无降级时为空串。 */
+  private String degradedSources = "";
+
   public int getCode() {
     return code;
   }
@@ -137,5 +155,53 @@ public class QaResponse {
 
   public void setModelMode(String modelMode) {
     this.modelMode = modelMode;
+  }
+
+  public String getSessionId() {
+    return sessionId;
+  }
+
+  public void setSessionId(String sessionId) {
+    this.sessionId = sessionId;
+  }
+
+  public Long getMessageId() {
+    return messageId;
+  }
+
+  public void setMessageId(Long messageId) {
+    this.messageId = messageId;
+  }
+
+  public String getResolvedQuestion() {
+    return resolvedQuestion;
+  }
+
+  public void setResolvedQuestion(String resolvedQuestion) {
+    this.resolvedQuestion = resolvedQuestion;
+  }
+
+  public Boolean getRewriteApplied() {
+    return rewriteApplied;
+  }
+
+  public void setRewriteApplied(Boolean rewriteApplied) {
+    this.rewriteApplied = rewriteApplied;
+  }
+
+  public boolean isDegraded() {
+    return degraded;
+  }
+
+  public void setDegraded(boolean degraded) {
+    this.degraded = degraded;
+  }
+
+  public String getDegradedSources() {
+    return degradedSources;
+  }
+
+  public void setDegradedSources(String degradedSources) {
+    this.degradedSources = degradedSources == null ? "" : degradedSources;
   }
 }

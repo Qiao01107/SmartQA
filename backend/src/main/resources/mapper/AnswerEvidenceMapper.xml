@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.springboot.dao.AnswerEvidenceMapper">
+
+    <resultMap id="AnswerEvidenceMap" type="com.example.springboot.entity.AnswerEvidence">
+        <id property="id" column="id"/>
+        <result property="messageId" column="messageId"/>
+        <result property="evidenceId" column="evidenceId"/>
+        <result property="sourceType" column="sourceType"/>
+        <result property="sourceId" column="sourceId"/>
+        <result property="contentSnippet" column="contentSnippet"/>
+        <result property="score" column="score"/>
+        <result property="retrievalMethod" column="retrievalMethod"/>
+        <result property="sourceSnapshot" column="sourceSnapshot"/>
+        <result property="createdAt" column="createdAt"/>
+    </resultMap>
+
+    <insert id="insertBatch">
+        INSERT INTO answer_evidence(message_id, evidence_id, source_type, source_id,
+                                    content_snippet, score, retrieval_method, source_snapshot, created_at)
+        VALUES
+        <foreach collection="items" item="item" separator=",">
+            (#{item.messageId}, #{item.evidenceId}, #{item.sourceType}, #{item.sourceId},
+             #{item.contentSnippet}, #{item.score}, #{item.retrievalMethod}, #{item.sourceSnapshot},
+             #{item.createdAt})
+        </foreach>
+    </insert>
+
+    <select id="findByMessageId" resultMap="AnswerEvidenceMap">
+        SELECT id, message_id AS messageId, evidence_id AS evidenceId, source_type AS sourceType,
+               source_id AS sourceId, content_snippet AS contentSnippet, score,
+               retrieval_method AS retrievalMethod, source_snapshot AS sourceSnapshot,
+               created_at AS createdAt
+        FROM answer_evidence
+        WHERE message_id = #{messageId}
+        ORDER BY id ASC
+    </select>
+
+</mapper>
