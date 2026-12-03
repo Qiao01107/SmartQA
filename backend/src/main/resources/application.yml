@@ -35,6 +35,33 @@ smartqa:
     max-size-bytes: ${SMARTQA_IMPORT_MAX_BYTES:5242880}
 
 # ============================================================
+# 模型适配层（第三阶段）
+# ------------------------------------------------------------
+# 默认什么都不接：enabled=false + adapter=disabled。
+# 关闭时系统仍可用本地知识库正常回答：
+#   - 有完整标准答案 → DIRECT（不调用模型）；
+#   - 有充分证据但需要生成 → 明确返回 LLM_DISABLED；
+#   - 证据不足 → INSUFFICIENT。
+# adapter 当前只支持 disabled / mock。真实供应商协议未确定前不提供实现，
+# 也不要填任何产品名或地址占位值。
+#   LLM_ENABLED       是否启用模型生成，默认 false
+#   LLM_ADAPTER       disabled | mock
+#   LLM_BASE_URL      服务地址（仅真实适配器使用，当前留空）
+#   LLM_MODEL         模型名称（仅真实适配器使用，当前留空）
+#   LLM_API_KEY       凭据，只能通过环境变量注入；禁止落库、禁止回显、禁止进日志
+# ============================================================
+llm:
+  enabled: ${LLM_ENABLED:false}
+  adapter: ${LLM_ADAPTER:disabled}
+  base-url: ${LLM_BASE_URL:}
+  model: ${LLM_MODEL:}
+  api-key: ${LLM_API_KEY:}
+  connect-timeout-ms: ${LLM_CONNECT_TIMEOUT_MS:3000}
+  read-timeout-ms: ${LLM_READ_TIMEOUT_MS:15000}
+  call-budget-ms: ${LLM_CALL_BUDGET_MS:20000}
+  max-retries: ${LLM_MAX_RETRIES:1}
+
+# ============================================================
 # 认证与鉴权配置说明（值全部来自环境变量，仓库内不出现真实密钥）
 # ------------------------------------------------------------
 # JWT_SECRET            HS256 签名密钥，至少 32 字节。未配置时进程生成一次性随机密钥并告警，

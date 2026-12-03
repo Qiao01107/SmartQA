@@ -1,0 +1,19 @@
+﻿id,category,question,expected_source,expected_keyword,expected_decision,note
+S01,STANDARD,计算机由什么组成,FAQ,硬件系统,DIRECT,FAQ 精确命中（question.id=1，score=1.0）
+S02,STANDARD,什么是软件工程,FAQ,软件工程,DIRECT,FAQ 精确命中（question.id=2）
+S03,STANDARD,数据结构有哪些,FAQ,数据结构,DIRECT,FAQ 精确命中（question.id=3）
+S04,STANDARD,张三的职称是什么,GRAPH,教授,DIRECT,图谱一跳：张三-[职称]->教授
+S05,STANDARD,张三的职称,GRAPH,教授,DIRECT,图谱标准短问法（省略「是什么」仍应命中同一三元组）
+S06,STANDARD,张三所属什么学院,GRAPH,计算机学院,DIRECT,图谱一跳：张三-[所属]->计算机学院（关系词须字面出现）
+S07,STANDARD,计算机由什么组成？,TEMPLATE,硬件系统,DIRECT,标准问题加全角问号：FAQ 精确失配，预期模板加权兜底（0.8）
+S08,STANDARD,数据结构有哪些？,TEMPLATE,数据结构,DIRECT,标准问题加全角问号；实测分词把「数据结构」切成「数据/结构」，模板词表「数据结构_0.5」无法命中（FAQ 精确命中时不暴露该问题）
+R01,REWRITE,计算机是由什么组成的,FAQ|TEMPLATE,硬件系统,DIRECT,改写：加「是/的」，FAQ 精确失配，预期模板兜底（同一知识，两种召回路径均算命中）
+R02,REWRITE,软件工程是什么意思,,,MISS,改写：实测分词把「软件工程」作为单 token，模板词表只含「软件」「工程」→ 漏检
+R03,REWRITE,数据结构都包括哪些,,,MISS,改写：实测分词为「数据/结构/都/包括/哪些」，模板词「数据结构_0.5」权重为 0 → 漏检
+R04,REWRITE,张三是什么职称,GRAPH,教授,DIRECT,改写：语序变化，实体名与关系词仍精确匹配
+R05,REWRITE,张三的职称是啥,GRAPH,教授,DIRECT,改写：口语化疑问词，不影响实体+关系匹配
+R06,REWRITE,计算机学院有哪些专业,,,MISS,改写：真实图谱只有「职称」「所属」两类关系，且问题不含「所属」→ 漏检
+N01,NO_EVIDENCE,今天天气怎么样,,,INSUFFICIENT,知识库无天气知识，不得生成确定性事实
+N02,NO_EVIDENCE,学校食堂几点开门,,,INSUFFICIENT,知识库无后勤信息
+N03,NO_EVIDENCE,张三的邮箱是什么,,,INSUFFICIENT,实体存在但无「邮箱」关系，不得编造三元组
+N04,NO_EVIDENCE,王五的职称是什么,,,INSUFFICIENT,实体不存在，不得把张三的职称套给王五

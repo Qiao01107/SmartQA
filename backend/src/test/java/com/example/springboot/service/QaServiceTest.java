@@ -16,11 +16,13 @@ import com.example.springboot.dto.ResultType;
 import com.example.springboot.dto.RetrievalResult;
 import com.example.springboot.dto.RetrievalSource;
 import com.example.springboot.dto.SourceStatus;
+import com.example.springboot.model.ModelClient;
+import com.example.springboot.model.ModelProperties;
 import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.access.AccessDeniedException;
@@ -40,8 +42,21 @@ class QaServiceTest {
   @Mock
   private RetrievalService retrievalService;
 
-  @InjectMocks
+  @Mock
+  private ModelClient modelClient;
+
+  /** 默认配置：llm.enabled=false，模型未启用。 */
+  private final ModelProperties modelProperties = new ModelProperties();
+
   private QaService qaService;
+
+  @BeforeEach
+  void setUp() {
+    // 门禁与校验器使用真实实现，只 Mock 检索层与模型层：
+    // 这样断言的是「给定检索结果，编排层必须得出的结论」。
+    qaService = new QaService(retrievalService, new EvidenceGateService(), modelClient,
+        modelProperties, new GeneratedAnswerValidator());
+  }
 
   private static QaRequest request(String question) {
     return new QaRequest(question, "req-1", false, null);

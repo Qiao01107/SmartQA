@@ -40,6 +40,15 @@ public class QaResponse {
 
   private String requestId;
 
+  /**
+   * 生成结果的来源标记：MOCK / REAL / DISABLED。
+   *
+   * <p>只在真正调用模型时出现；DIRECT / INSUFFICIENT / 参数非法时为 null。
+   * 单独用字段承载而不是塞进 {@code message}，是为了让调用方可以机械地判断
+   * 「这条回答是不是模拟模型产出的」，避免把 Mock 当成真实大模型结果。
+   */
+  private String modelMode;
+
   private List<RetrievalSource> sources = new ArrayList<>();
 
   public int getCode() {
@@ -120,5 +129,13 @@ public class QaResponse {
 
   public void setSources(List<RetrievalSource> sources) {
     this.sources = sources == null ? new ArrayList<>() : sources;
+  }
+
+  public String getModelMode() {
+    return modelMode;
+  }
+
+  public void setModelMode(String modelMode) {
+    this.modelMode = modelMode;
   }
 }
