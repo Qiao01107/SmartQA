@@ -1,0 +1,52 @@
+package com.example.springboot.controller;
+
+import com.example.springboot.dto.QaRequest;
+import com.example.springboot.dto.QaResponse;
+import com.example.springboot.security.AuthContext;
+import com.example.springboot.service.QaService;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 统一问答入口。
+ *
+ * <p>两条路径映射到<b>同一个</b> {@link QaService#ask}，不存在两套问答逻辑：
+ * <ul>
+ *   <li>{@code POST /qa/ask}：主契约；</li>
+ *   <li>{@code POST /qa/llm/ask}：需求文档 T 约定的别名，行为完全一致。</li>
+ * </ul>
+ *
+ * <p>路径不带 {@code /api} 前缀：与现有 79 个端点一致，Web 端由 Vite 代理剥离 {@code /api}，
+ * 小程序直连 8081 时也不需要该前缀。
+ *
+ * <p>身份只来自 {@link AuthContext}：请求体里的 {@code userId} 仅用于一致性校验，
+ * 传他人标识直接 403，未认证由安全过滤链返回 401。
+ *
+ * <p>控制器只做三件事：取可信身份、调用服务、把服务给出的结果码映射为 HTTP 状态；
+ * 不写 SQL、不拼装业务事实。
+ */
+@RestController
+public class QaController {
+
+  private final QaService qaService;
+
+  public QaController(QaService qaService) {
+    this.qaService = qaService;
+  }
+
+  /**
+   * 统一问答。
+   *
+   * @param request 请求体，可为空（空体按参数非法处理，而不是 500）
+   * @return 统一响应；HTTP 状态与响应内的 {@code code} 一致
+   */
+  @PostMapping({"/qa/ask", "/qa/llm/ask"})
+  public ResponseEntity<QaResponse> ask(@RequestBody(required = false) QaRequest request) {
+    // 未认证 → 401；身份声明与令牌不一致 → 403，均由安全层统一序列化。
+    String userId = AuthContext.requireSelf(request == null ? null : request.getUserId());
+    QaResponse response = qaService.ask(request, userId);
+    return ResponseEntity.status(response.getCode()).body(response);
+  }
+}

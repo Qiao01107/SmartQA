@@ -93,6 +93,9 @@ public class SecurityConfig {
       "/wechat_information",
       "/wechat_change_password",
       "/apart",
+      // 统一问答入口（第二阶段新增）。/qa/llm/ask 是同一 QaService 的兼容别名。
+      // 两者都必须登记：本类末尾的 denyAll() 会让漏登记的新端点直接 403。
+      "/qa/ask", "/qa/llm/ask",
       "/wechat_logout"
   };
 
