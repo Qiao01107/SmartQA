@@ -142,8 +142,10 @@
     </div>
 </template>
 <script>
-import GraphView from '../common/GraphView.vue';
+import { defineAsyncComponent } from 'vue';
 import { loadGraph, relationSubgraph } from '../../utils/graphData';
+// 图谱组件依赖 vis-network（约 600KB），改为异步加载，进入本页时才下载。
+const GraphView = defineAsyncComponent(() => import('../common/GraphView.vue'));
 import store from '../../store';
 export default {
     name: 'RelationForm',
