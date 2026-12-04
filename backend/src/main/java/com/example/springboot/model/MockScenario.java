@@ -36,5 +36,14 @@ public enum MockScenario {
   FORGED_EVIDENCE_ID,
 
   /** 请求没有任何证据时仍被要求生成：必须拒绝，而不是凭空作答。 */
-  NO_EVIDENCE
+  NO_EVIDENCE,
+
+  /**
+   * 把历史回答当知识（M6 专用场景）。
+   *
+   * <p>模拟一种真实存在的退化行为：模型无视本轮证据，直接复述上一轮的回答并引用历史里的来源编号。
+   * 用于验证「历史不得成为事实依据」在编排层真的被拦住——判据是结果必须被
+   * {@code GeneratedAnswerValidator} 拒绝，而<b>不是</b>返回 SUCCESS。
+   */
+  HISTORY_AS_KNOWLEDGE
 }

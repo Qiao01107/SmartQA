@@ -56,6 +56,14 @@ smartqa:
 #   LLM_MODEL         模型名称（部署环境注入，代码中不写死）
 #   LLM_API_KEY       凭据，只能通过环境变量注入；禁止落库、禁止回显、禁止进日志
 # ============================================================
+# 多轮上下文（送给模型的历史对话）预算。缺省值与 ConversationContextProperties 一致；
+# 0 表示关闭历史（退化为单轮）。生产环境可按 token 预算收紧。
+qa:
+  context:
+    max-turns: ${QA_CONTEXT_MAX_TURNS:3}
+    max-chars: ${QA_CONTEXT_MAX_CHARS:800}
+    max-message-chars: ${QA_CONTEXT_MAX_MESSAGE_CHARS:240}
+
 llm:
   enabled: ${LLM_ENABLED:false}
   adapter: ${LLM_ADAPTER:disabled}

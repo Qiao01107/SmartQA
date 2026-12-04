@@ -25,6 +25,15 @@ import java.util.Set;
  *
  * <p>本对象<b>不</b>提供任何数据库、Cypher 或检索能力：模型只能读到这里传入的证据，
  * 不能自行查询知识库。
+ *
+ * <p><b>历史上下文（M6）</b>：{@code history} 只承载「上几轮说过什么」，用于理解指代与省略，
+ * <b>不是</b>知识来源。三条硬约束：
+ * <ol>
+ *   <li>历史由编排层从<b>当前用户、当前会话、当前代次</b>读取并裁剪后传入，模型层不得自行拉取；</li>
+ *   <li>历史里的任何内容都不进入 {@code evidence}，也不会进入 {@code allowedEvidenceIds}，
+ *       因此历史中的来源编号无法被合法引用（引用即被 {@code GeneratedAnswerValidator} 拒绝）；</li>
+ *   <li>历史与 {@code evidence} 冲突时以 {@code evidence} 为准——这由系统指令明确声明。</li>
+ * </ol>
  */
 public class ModelRequest {
 
@@ -46,8 +55,32 @@ public class ModelRequest {
   /** 本次调用预算（毫秒），由配置快照决定。 */
   private final long timeoutMs;
 
+  /**
+   * 结构化的历史对话（按时间正序，只含本会话当前代次、已裁剪）。
+   *
+   * <p>为空表示单轮调用——与 M5 及之前的行为完全一致。
+   */
+  private final List<ConversationMessage> history;
+
+  /**
+   * 单轮兼容构造器（M5 及之前的唯一入口）。
+   *
+   * <p>保留它是因为已有调用方与测试都依赖这一签名；内部委托给带历史的新构造器，
+   * 历史为空列表，<b>不会</b>因此改变任何既有行为。
+   */
   public ModelRequest(String requestId, String question, String systemInstruction,
       List<Evidence> evidence, Set<String> allowedEvidenceIds, long timeoutMs) {
+    this(requestId, question, systemInstruction, evidence, allowedEvidenceIds, timeoutMs, List.of());
+  }
+
+  /**
+   * 带历史上下文构造器（M6）。
+   *
+   * @param history 结构化历史消息，可为 null（视为无历史）；内部做不可变副本
+   */
+  public ModelRequest(String requestId, String question, String systemInstruction,
+      List<Evidence> evidence, Set<String> allowedEvidenceIds, long timeoutMs,
+      List<ConversationMessage> history) {
     this.requestId = requestId;
     this.question = question == null ? "" : question.trim();
     this.systemInstruction = systemInstruction == null ? "" : systemInstruction;
@@ -56,6 +89,8 @@ public class ModelRequest {
     this.allowedEvidenceIds = allowedEvidenceIds == null ? Set.of()
         : Collections.unmodifiableSet(new LinkedHashSet<>(allowedEvidenceIds));
     this.timeoutMs = timeoutMs <= 0 ? 0 : timeoutMs;
+    this.history = history == null ? List.of()
+        : Collections.unmodifiableList(new ArrayList<>(history));
   }
 
   /** 证据条数，便于调用方做有界性断言。 */
@@ -90,5 +125,20 @@ public class ModelRequest {
 
   public long getTimeoutMs() {
     return timeoutMs;
+  }
+
+  /** 结构化历史消息（不可变，按时间正序）；无历史时为空列表而非 null。 */
+  public List<ConversationMessage> getHistory() {
+    return history;
+  }
+
+  /** 历史消息条数，便于有界性断言与日志。 */
+  public int historyCount() {
+    return history.size();
+  }
+
+  /** 是否存在历史上下文（存在时才需要追加历史相关的系统指令）。 */
+  public boolean hasHistory() {
+    return !history.isEmpty();
   }
 }

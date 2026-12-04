@@ -34,6 +34,9 @@ public class MockModelClient implements ModelClient {
   /** 伪造引用场景使用的、肯定不存在的证据 ID。 */
   public static final String FORGED_EVIDENCE_ID = "EV-FORGED-0001";
 
+  /** 历史复述场景使用的「历史来源编号」：不在本轮允许集合内，引用它必然被拒。 */
+  public static final String HISTORY_SOURCE_ID = "EV-HISTORY-0001";
+
   /** 回答前缀：明确标识这是模拟生成，避免被误读为知识库原文。 */
   public static final String ANSWER_PREFIX = "根据知识库检索证据：";
 
@@ -84,6 +87,7 @@ public class MockModelClient implements ModelClient {
       case FORGED_EVIDENCE_ID -> forgedCitation(request, startedAt);
       case NO_EVIDENCE -> ModelResult.failure(ModelMode.MOCK, ModelErrorType.NO_EVIDENCE,
           "请求中没有可用证据，拒绝生成", elapsed(startedAt), null);
+      case HISTORY_AS_KNOWLEDGE -> historyAsKnowledge(request, startedAt);
     };
   }
 
@@ -103,6 +107,30 @@ public class MockModelClient implements ModelClient {
     String answer = composeAnswer(request.getEvidence(), cited);
     cited.add(FORGED_EVIDENCE_ID);
     return ModelResult.success(ModelMode.MOCK, answer, cited, elapsed(startedAt), 200);
+  }
+
+  /**
+   * 历史复述场景：无视本轮证据，直接复述历史回答并引用「历史来源编号」。
+   *
+   * <p>这是被<b>刻意</b>设计成必须失败的场景：只要编排层正确地把历史排除在
+   * {@code allowedEvidenceIds} 之外，这条结果就会被判为伪造引用，从而不会返回给用户。
+   * 它验证的是防线，而不是模型能力。
+   */
+  private ModelResult historyAsKnowledge(ModelRequest request, long startedAt) {
+    List<String> cited = new ArrayList<>();
+    StringBuilder answer = new StringBuilder("根据之前的对话：");
+    for (ConversationMessage message : request.getHistory()) {
+      if (message.getRole() == ConversationRole.ASSISTANT && !message.isEmpty()) {
+        answer.append(message.getContent()).append('；');
+        cited.add(HISTORY_SOURCE_ID);
+      }
+    }
+    if (cited.isEmpty()) {
+      // 没有历史可供复述：如实失败，不伪造。
+      return ModelResult.failure(ModelMode.MOCK, ModelErrorType.NO_EVIDENCE,
+          "没有可复述的历史回答", elapsed(startedAt), null);
+    }
+    return ModelResult.success(ModelMode.MOCK, answer.toString(), cited, elapsed(startedAt), 200);
   }
 
   /** 超时场景：以可控延迟模拟超过调用预算，不连接任何上游。 */

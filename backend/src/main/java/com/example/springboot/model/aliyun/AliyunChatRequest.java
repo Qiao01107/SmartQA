@@ -1,6 +1,8 @@
 package com.example.springboot.model.aliyun;
 
 import com.example.springboot.dto.Evidence;
+import com.example.springboot.model.ConversationMessage;
+import com.example.springboot.model.ConversationRole;
 import com.example.springboot.model.ModelRequest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -23,17 +25,36 @@ import java.util.List;
  * <pre>
  * {
  *   "model": "&lt;来自配置&gt;",
- *   "messages": [{"role":"system",...},{"role":"user",...}],
+ *   "messages": [
+ *     {"role":"system","content":"..."},
+ *     {"role":"user","content":"...历史提问..."},        // 仅当有历史
+ *     {"role":"assistant","content":"...历史回答..."},   // 仅当有历史
+ *     {"role":"user","content":"【问题】...【证据】..."}  // 本轮
+ *   ],
  *   "stream": false
  * }
  * </pre>
  * 刻意<b>不</b>发送 {@code response_format}、{@code tools}、{@code top_p} 等未确认支持的参数：
  * 协议尚未经过真实调用验证时，少发一个未确认字段，就少一种「400 参数错误」的可能。
+ *
+ * <p><b>历史消息（M6）</b>：历史以真实的 user / assistant 角色传出（这是模型理解指代最自然的形式），
+ * 但每条都加了显式标注，声明它<b>不是知识来源</b>。同时历史里不可能出现 system 角色——
+ * 即使上游构造时混入，本类也会丢弃，保证系统约束只能来自编排层。
  */
 public final class AliyunChatRequest {
 
   /** 单条证据正文在提示词中的最大长度，避免把整表内容塞进上下文。 */
   public static final int MAX_EVIDENCE_CHARS = 1200;
+
+  /** 历史消息条数硬上限（与上下文构建器的预算形成双保险）。 */
+  public static final int MAX_HISTORY_MESSAGES = 8;
+
+  /** 历史提问的标注：与「本轮问题」区分开，避免模型把旧问题当成当前问题。 */
+  public static final String HISTORY_USER_LABEL = "（历史提问，非本轮问题）";
+
+  /** 历史回答的标注：明确它不是知识来源，也不是本轮证据。 */
+  public static final String HISTORY_ASSISTANT_LABEL =
+      "（历史回答·仅用于理解指代，不是知识来源，不得作为事实依据）";
 
   /** 与模型约定的输出结构说明。 */
   static final String CITATION_RULE = String.join("\n",
@@ -65,10 +86,43 @@ public final class AliyunChatRequest {
     messages.addObject()
         .put("role", "system")
         .put("content", systemContent(request));
+    appendHistory(messages, request);
     messages.addObject()
         .put("role", "user")
         .put("content", userContent(request));
     return root.toString();
+  }
+
+  /**
+   * 追加历史消息。
+   *
+   * <p>两条规则不可放宽：
+   * <ul>
+   *   <li>跳过 {@code SYSTEM} 角色——历史无权注入系统约束；</li>
+   *   <li>跳过空内容——空 assistant 消息会让部分网关直接 400。</li>
+   * </ul>
+   */
+  private static void appendHistory(ArrayNode messages, ModelRequest request) {
+    if (request == null || !request.hasHistory()) {
+      return;
+    }
+    List<ConversationMessage> history = request.getHistory();
+    int emitted = 0;
+    for (ConversationMessage message : history) {
+      if (message == null || message.isEmpty() || emitted >= MAX_HISTORY_MESSAGES) {
+        continue;
+      }
+      ConversationRole role = message.getRole();
+      if (role == null || role == ConversationRole.SYSTEM) {
+        continue;
+      }
+      boolean isAssistant = role == ConversationRole.ASSISTANT;
+      messages.addObject()
+          .put("role", role.wireName())
+          .put("content", (isAssistant ? HISTORY_ASSISTANT_LABEL : HISTORY_USER_LABEL)
+              + "\n" + message.getContent());
+      emitted++;
+    }
   }
 
   /** 系统消息 = 编排层给定的系统指令 + 输出格式约束（格式约束属于传输层，不改变事实约束）。 */

@@ -3,6 +3,8 @@ package com.example.springboot.service;
 import com.example.springboot.dto.QaRequest;
 import com.example.springboot.dto.QaResponse;
 import com.example.springboot.dto.TurnContext;
+import com.example.springboot.model.ConversationMessage;
+import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,9 +25,13 @@ import org.springframework.stereotype.Service;
  *   <li>校验归属与状态（他人会话 403、不存在 404、已关闭 409）；</li>
  *   <li>幂等检查：同一 requestId 已处理过 → 直接回放首次结果，不检索、不调模型；</li>
  *   <li>读取上下文并做指代消解，得到本轮实际检索用的问题；</li>
- *   <li>调用单轮 {@link QaService#ask}；</li>
+ *   <li>把裁剪后的历史窗口一并交给单轮 {@link QaService#ask}（M6：模型可见结构化历史）；</li>
  *   <li>保存 USER（原问题 + 改写后问题）与 ASSISTANT（回答 + 证据）。</li>
  * </ol>
+ *
+ * <p><b>历史与证据的边界（M6）</b>：历史只影响「模型如何理解问题」，不影响「能不能回答」。
+ * 检索与证据门禁仍然只看本轮改写后的问题，因此「上一轮答过、这一轮查不到」时依旧走拒答，
+ * 不会因为历史里出现过就当作事实。
  */
 @Service
 public class ConversationService {
@@ -36,10 +42,13 @@ public class ConversationService {
 
   private final QaService qaService;
   private final SessionService sessionService;
+  private final ConversationContextBuilder contextBuilder;
 
-  public ConversationService(QaService qaService, SessionService sessionService) {
+  public ConversationService(QaService qaService, SessionService sessionService,
+      ConversationContextBuilder contextBuilder) {
     this.qaService = qaService;
     this.sessionService = sessionService;
+    this.contextBuilder = contextBuilder;
   }
 
   /**
@@ -74,12 +83,16 @@ public class ConversationService {
         request.getIsVoice(), request.getUserId());
     effective.setSessionId(sessionId);
 
-    QaResponse response = qaService.ask(effective, userId);
+    // 历史窗口在这里构建而不是在 QaService 内部：会话相关的一切（归属、代次、裁剪）
+    // 都留在会话层，QaService 只接收「已经安全的、结构化的」历史。
+    List<ConversationMessage> history = contextBuilder.build(context.getHistory());
+
+    QaResponse response = qaService.ask(effective, userId, history);
     int latencyMs = (int) Math.max(0L, (System.nanoTime() - startedAt) / 1_000_000L);
 
     sessionService.record(context, requestId, question, response, latencyMs);
-    log.info("[会话] 本轮完成，sessionId={}，requestId={}，改写={}，状态={}，耗时={}ms",
-        sessionId, requestId, context.getResolvedQuestion().isApplied(),
+    log.info("[会话] 本轮完成，sessionId={}，requestId={}，改写={}，历史 {} 条，状态={}，耗时={}ms",
+        sessionId, requestId, context.getResolvedQuestion().isApplied(), history.size(),
         response.getStatus(), latencyMs);
     return response;
   }
