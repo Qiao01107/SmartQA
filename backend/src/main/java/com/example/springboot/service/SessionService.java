@@ -205,9 +205,32 @@ public class SessionService {
     return new TurnContext(session, resolved, history, null, List.of());
   }
 
+  /**
+   * 若该 requestId 已经被保存过，则返回首次结果的回放；否则返回 null。
+   *
+   * <p>用途：并发提交同一 requestId 时，落库阶段可能因唯一索引/行锁竞争失败。
+   * 此时不该把异常抛给用户——另一个请求已经把这一轮存下来了，
+   * 正确的对外表现是「回放已保存的结果」，而不是 500。
+   *
+   * @param ownerId 可信身份，内部再次校验归属
+   */
+  public QaResponse replayIfRecorded(String sessionId, String ownerId, String requestId) {
+    if (requestId == null || requestId.isBlank()) {
+      return null;
+    }
+    QaSession session = requireOwned(sessionId, ownerId);
+    QaMessage existing = messageMapper.findAssistantByRequest(session.getSessionId(), requestId);
+    if (existing == null) {
+      return null;
+    }
+    log.info("[会话] 并发重复提交：回放已保存结果，sessionId={}，requestId={}",
+        sessionId, requestId);
+    return replay(TurnContext.duplicate(session, existing,
+        evidenceMapper.findByMessageId(existing.getMessageId())));
+  }
+
   /** 把首次处理结果还原成响应（幂等回放，证据为入库摘要）。 */
-  public QaResponse replay(TurnContext context) {
-    QaMessage message = context.getDuplicateAssistant();
+  public QaResponse replay(TurnContext context) {    QaMessage message = context.getDuplicateAssistant();
     QaResponse response = new QaResponse();
     response.setRequestId(message.getRequestId());
     response.setCode(200);
