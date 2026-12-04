@@ -36,6 +36,11 @@ Page({
 
     /** 首次进入：先取会话列表，没有会话就创建一个，避免「静默无会话」。 */
     bootstrap: function () {
+        // onLoad 与 onShow 可能都在首次进入时触发；不加这个闸门会并发创建两个会话。
+        if (this._bootstrapping) {
+            return;
+        }
+        this._bootstrapping = true;
         var that = this;
         request({
             url: baseUrl + '/qa/session',
@@ -54,6 +59,9 @@ Page({
                     notice: '会话列表加载失败，请检查网络或稍后重试',
                     noticeType: 'error'
                 });
+            },
+            complete: function () {
+                that._bootstrapping = false;
             }
         });
     },
