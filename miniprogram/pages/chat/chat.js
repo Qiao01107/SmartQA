@@ -1,12 +1,9 @@
 // pages/chat/chat.js
-// 多轮会话问答页（M8）：对接后端 /qa/session 与 /qa/ask，全部请求走统一封装（自动带 JWT）。
-const { baseUrl } = require('../../utils/config.js');
-const { request } = require('../../utils/request.js');
-
-/** 生成本轮幂等键：同一次提交重复到达时后端只会处理一次。 */
-function newRequestId() {
-    return 'mp-' + Date.now() + '-' + Math.floor(Math.random() * 1000000);
-}
+//
+// M8 修正后：本页不再注册为小程序页面，也不再有任何入口跳转到这里。
+// 智能问答能力已并入原有问答首页（pages/home），本页源码仅作对照与回滚参考保留。
+// 为避免「同一套逻辑两份实现」，这里不再自带会话/问答代码，全部复用 utils/qa.js。
+const qa = require('../../utils/qa.js');
 
 Page({
 
@@ -28,53 +25,31 @@ Page({
         this.bootstrap();
     },
 
-    onShow: function () {
-        if (!this.data.sessions.length) {
-            this.bootstrap();
-        }
-    },
-
-    /** 首次进入：先取会话列表，没有会话就创建一个，避免「静默无会话」。 */
     bootstrap: function () {
-        // onLoad 与 onShow 可能都在首次进入时触发；不加这个闸门会并发创建两个会话。
         if (this._bootstrapping) {
             return;
         }
         this._bootstrapping = true;
         var that = this;
-        request({
-            url: baseUrl + '/qa/session',
-            method: 'GET',
-            success: function (res) {
-                var sessions = Array.isArray(res.data) ? res.data : [];
-                if (!sessions.length) {
-                    that.createSession();
-                    return;
-                }
-                that.applySessions(sessions, 0);
-            },
-            fail: function () {
-                that.setData({
-                    loading: false,
-                    notice: '会话列表加载失败，请检查网络或稍后重试',
-                    noticeType: 'error'
-                });
-            },
-            complete: function () {
-                that._bootstrapping = false;
+        qa.listSessions(20, function (err, sessions) {
+            that._bootstrapping = false;
+            if (err) {
+                that.setData({ loading: false, notice: '会话列表加载失败，请检查网络或稍后重试', noticeType: 'error' });
+                return;
             }
+            if (!sessions.length) {
+                that.createSession();
+                return;
+            }
+            that.applySessions(sessions, 0);
         });
     },
 
     applySessions: function (sessions, index) {
         var safeIndex = index >= 0 && index < sessions.length ? index : 0;
-        var titles = sessions.map(function (item) {
-            var name = item.title && item.title.trim() ? item.title : '未命名会话';
-            return name + (item.status === 'CLOSED' ? '（已关闭）' : '');
-        });
         this.setData({
             sessions: sessions,
-            sessionTitles: titles,
+            sessionTitles: sessions.map(qa.sessionLabel),
             currentIndex: safeIndex,
             session: sessions[safeIndex] || null,
             loading: false,
@@ -90,91 +65,36 @@ Page({
 
     createSession: function () {
         var that = this;
-        request({
-            url: baseUrl + '/qa/session',
-            method: 'POST',
-            data: { title: '' },
-            success: function (res) {
-                if (!res.data || !res.data.sessionId) {
-                    that.setData({ loading: false, notice: '创建会话失败，请稍后重试', noticeType: 'error' });
-                    return;
-                }
-                var sessions = [res.data].concat(that.data.sessions);
-                that.applySessions(sessions, 0);
-            },
-            fail: function () {
+        qa.createSession('', function (err, session) {
+            if (err || !session) {
                 that.setData({ loading: false, notice: '创建会话失败，请稍后重试', noticeType: 'error' });
+                return;
             }
+            that.applySessions([session].concat(that.data.sessions), 0);
         });
     },
 
     switchSession: function (e) {
         var index = Number(e.detail.value);
-        if (Number.isNaN(index)) {
+        if (isNaN(index)) {
             return;
         }
-        var sessions = this.data.sessions;
-        var titles = sessions.map(function (item) {
-            return item.title && item.title.trim() ? item.title : '未命名会话';
-        });
-        this.setData({ sessionTitles: titles });
-        this.applySessions(sessions, index);
+        this.applySessions(this.data.sessions, index);
     },
 
     loadMessages: function (sessionId) {
         var that = this;
-        request({
-            url: baseUrl + '/qa/session/' + sessionId + '/messages?limit=50',
-            method: 'GET',
-            success: function (res) {
-                var list = Array.isArray(res.data) ? res.data : [];
-                var messages = list.map(function (item) {
-                    return Object.assign({}, item, {
-                        isUser: item.role === 'USER',
-                        evidence: item.evidence || [],
-                        showEvidence: false,
-                        statusText: that.statusText(item)
-                    });
-                });
+        qa.fetchMessages(sessionId, qa.DEFAULT_MESSAGE_LIMIT, function (err, list) {
+            if (err) {
+                that.setData({ notice: '历史消息加载失败', noticeType: 'error' });
+                return;
+            }
+            qa.listCollectibles(function (cerr, items) {
+                var messages = qa.decorateMessages(list, items || []);
                 that.setData({ messages: messages });
                 that.scrollToBottom(messages);
-            },
-            fail: function () {
-                that.setData({ notice: '历史消息加载失败', noticeType: 'error' });
-            }
+            });
         });
-    },
-
-    /** 把状态码翻译成用户能看懂的一句话，避免直接把枚举抛到界面上。 */
-    statusText: function (item) {
-        if (item.role !== 'ASSISTANT') {
-            return '';
-        }
-        if (item.status === 'SUCCESS') {
-            if (item.degraded) {
-                return '已降级：模型生成不可用，以下为知识库原文';
-            }
-            if (item.answerMode === 'DIRECT') {
-                return '知识库直接回答';
-            }
-            if (item.answerMode === 'GENERATED') {
-                return item.modelMode === 'MOCK' ? '基于证据生成（模拟模型）' : '基于证据生成';
-            }
-            return '已回答';
-        }
-        if (item.status === 'INSUFFICIENT') {
-            return '证据不足，已拒答';
-        }
-        if (item.errorCode === 'LLM_DISABLED') {
-            return '已检索到证据，但模型生成未启用';
-        }
-        if (item.errorCode === 'LLM_CALL_FAILED') {
-            return '模型调用失败';
-        }
-        if (item.errorCode === 'LLM_OUTPUT_REJECTED') {
-            return '生成结果未通过真实性校验，已拒绝';
-        }
-        return item.message || '处理失败';
     },
 
     onInput: function (e) {
@@ -187,8 +107,9 @@ Page({
         if (!messages[index]) {
             return;
         }
-        messages[index].showEvidence = !messages[index].showEvidence;
-        this.setData({ messages: messages });
+        var patch = {};
+        patch['messages[' + index + '].showEvidence'] = !messages[index].showEvidence;
+        this.setData(patch);
     },
 
     send: function () {
@@ -206,61 +127,39 @@ Page({
             this.setData({ notice: '该会话已关闭，请新建会话后再提问', noticeType: 'error' });
             return;
         }
-
         this.setData({ sending: true, notice: '', noticeType: '' });
-        request({
-            url: baseUrl + '/qa/ask',
-            method: 'POST',
-            data: {
-                question: question,
-                sessionId: session.sessionId,
-                requestId: newRequestId()
-            },
-            success: function (res) {
-                var body = res.data || {};
-                var notice = '';
-                var type = '';
-                if (body.degraded) {
-                    notice = '模型生成暂不可用，已回退为知识库原文（未做推断）';
-                    type = 'warn';
-                } else if (body.status === 'INSUFFICIENT') {
-                    notice = body.message || '知识库中没有可以支撑该问题的依据';
-                    type = 'warn';
-                } else if (body.status === 'ERROR') {
-                    notice = body.message || '本轮问答未完成';
-                    type = 'error';
-                }
-                that.setData({ input: '', sending: false, notice: notice, noticeType: type });
-                that.loadMessages(session.sessionId);
-                that.refreshSession(session.sessionId);
-            },
-            fail: function () {
+        qa.ask({
+            question: question,
+            sessionId: session.sessionId,
+            requestId: qa.newRequestId()
+        }, function (err, result) {
+            if (err || !result.ok) {
                 that.setData({
                     sending: false,
-                    notice: '网络异常，本轮问题未提交成功，可重新发送',
+                    notice: err ? '网络异常，本轮问题未提交成功，可重新发送' : ((result.body || {}).message || '本轮问答未完成'),
                     noticeType: 'error'
                 });
+                that.loadMessages(session.sessionId);
+                return;
             }
+            var desc = qa.describeResult(result.body);
+            that.setData({ input: '', sending: false, notice: desc.notice, noticeType: desc.noticeType });
+            that.loadMessages(session.sessionId);
+            that.refreshSession(session.sessionId);
         });
     },
 
-    /** 刷新会话头部（轮数、状态），同时更新列表中的对应项。 */
     refreshSession: function (sessionId) {
         var that = this;
-        request({
-            url: baseUrl + '/qa/session/' + sessionId,
-            method: 'GET',
-            success: function (res) {
-                var session = res.data;
-                if (!session) {
-                    return;
-                }
-                var sessions = that.data.sessions.map(function (item) {
-                    return item.sessionId === sessionId ? session : item;
-                });
-                var index = that.data.currentIndex;
-                that.setData({ sessions: sessions, session: sessions[index] || session });
+        qa.fetchSession(sessionId, function (err, session) {
+            if (err || !session) {
+                return;
             }
+            var sessions = that.data.sessions.map(function (item) {
+                return item.sessionId === sessionId ? session : item;
+            });
+            var index = that.data.currentIndex;
+            that.setData({ sessions: sessions, session: sessions[index] || session });
         });
     },
 
@@ -277,17 +176,13 @@ Page({
                 if (!res.confirm) {
                     return;
                 }
-                request({
-                    url: baseUrl + '/qa/session/' + session.sessionId + '/reset',
-                    method: 'POST',
-                    data: {},
-                    success: function () {
-                        that.setData({ notice: '上下文已重置，历史消息仍然保留', noticeType: 'warn' });
-                        that.refreshSession(session.sessionId);
-                    },
-                    fail: function () {
+                qa.resetContext(session.sessionId, function (err) {
+                    if (err) {
                         that.setData({ notice: '重置失败，请稍后重试', noticeType: 'error' });
+                        return;
                     }
+                    that.setData({ notice: '上下文已重置，历史消息仍然保留', noticeType: 'warn' });
+                    that.refreshSession(session.sessionId);
                 });
             }
         });
@@ -306,17 +201,13 @@ Page({
                 if (!res.confirm) {
                     return;
                 }
-                request({
-                    url: baseUrl + '/qa/session/' + session.sessionId + '/close',
-                    method: 'POST',
-                    data: {},
-                    success: function () {
-                        that.setData({ notice: '会话已关闭，可新建会话继续提问', noticeType: 'warn' });
-                        that.refreshSession(session.sessionId);
-                    },
-                    fail: function () {
+                qa.closeSession(session.sessionId, function (err) {
+                    if (err) {
                         that.setData({ notice: '关闭失败，请稍后重试', noticeType: 'error' });
+                        return;
                     }
+                    that.setData({ notice: '会话已关闭，可新建会话继续提问', noticeType: 'warn' });
+                    that.refreshSession(session.sessionId);
                 });
             }
         });
@@ -326,7 +217,6 @@ Page({
         if (!messages || !messages.length) {
             return;
         }
-        var last = messages[messages.length - 1];
-        this.setData({ scrollTarget: 'msg-' + (last.messageId || messages.length - 1) });
+        this.setData({ scrollTarget: 'msg-' + (messages.length - 1) });
     }
 });

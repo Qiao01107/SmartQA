@@ -1,117 +1,125 @@
-<!--pages/community/community.wxml-->
+<!--pages/home/home.wxml-->
+<!-- 原有问答首页：气泡、头像、输入栏沿用原样式；新增会话栏、证据与状态提示。 -->
+<view class="qa-page">
 
-
-<scroll-view scroll-y scroll-into-view='{{toView}}' style='height: {{scrollHeight}}; width: 100%;'>
-
-
-  <!-- 这里是开头的热搜消息 -->
-  <view style='display: flex; padding: 2vw 11vw 2vw 2vw;'>
-    <view style='width: 11vw; height: 11vw;'>
-      <image style='width: 11vw; height: 11vw; border-radius: 10rpx;' src='../../icons/0650DF812ED2DB105A4808F124494662.png'></image>
-    </view>
-    <view style='width: 4vw; height: 11vw; margin-left: 0.5vw; display: flex; align-items: center; z-index: 9;'>
-    </view>
-    <view class='leftMsg'>欢迎，这里是智能问答机器人！下面给您推荐几个热搜问题:</view>
-  </view>
-  <view style='display: flex; padding: 0vw 11vw 2vw 2vw;line-height: 1.5em;'>
-    <view style='width: 15vw; height: 11vw; margin-left: 0.5vw; display: flex; align-items: center; z-index: 9;'>
-    </view>
-
-    <view wx:if="{{hotyes == 1}}" class="leftMsg" style="line-height: 1.5em;">
-      <view class="hotques" bindtap="sethotnum0" style="background-color: rgb(189, 255, 224);border-radius: 10rpx;">NO1. {{hotques0}}</view>
-      <view style=' height: 2vw;'></view>
-      <view class="hotques" bindtap="sethotnum1" style="background-color: rgb(189, 255, 224);border-radius: 10rpx;">NO2. {{hotques1}}</view>
-      <view style=' height: 2vw;'></view>
-      <view class="hotques" bindtap="sethotnum2" style="background-color: rgb(189, 255, 224);border-radius: 10rpx;">NO3. {{hotques2}}</view>
-      <view style=' height: 2vw;'></view>
-      <view class="hotques" bindtap="sethotnum3" style="background-color: rgb(189, 255, 224);border-radius: 10rpx;">NO4. {{hotques3}}</view>
+  <!-- 会话栏：切换 / 新建 / 重置上下文 / 关闭 -->
+  <view class="qa-toolbar">
+    <picker class="qa-picker" mode="selector" range="{{sessionTitles}}" value="{{currentIndex}}"
+            bindchange="switchSession" disabled="{{!sessions.length}}">
+      <view class="qa-picker-text">
+        <text class="qa-picker-name">{{session ? currentSessionTitle : '暂无会话（提问时自动创建）'}}</text>
+        <text class="qa-picker-arrow" wx:if="{{sessions.length}}">▾</text>
+      </view>
+    </picker>
+    <view class="qa-actions">
+      <text class="qa-action" bindtap="createSession">新建</text>
+      <text class="qa-action" bindtap="resetContext">重置上下文</text>
+      <text class="qa-action qa-action-danger" bindtap="closeSession">关闭</text>
     </view>
   </view>
 
+  <view class="qa-meta" wx:if="{{session}}">
+    <text>第 {{session.turnCount}} 轮</text>
+    <text class="qa-dot">·</text>
+    <text>{{session.status === 'CLOSED' ? '已关闭' : '进行中'}}</text>
+    <text class="qa-dot">·</text>
+    <text>上下文代次 {{session.contextEpoch}}</text>
+  </view>
 
-  <view wx:if="{{hotnum != -1 && sendornot == 1}}">
-    <view id='msg-{{index}}' style='display: flex; justify-content: flex-end; padding: 2vw 2vw 2vw 11vw;'>
-      <view class='rightMsg'>{{item.content}}</view>
-      <view style='width: 4vw; height: 11vw; margin-right: 0.5vw; display: flex; flex-wrap: wrap; align-items: center; z-index: 9;'>
+  <view class="qa-notice {{noticeType}}" wx:if="{{notice}}">{{notice}}</view>
+
+  <scroll-view class="qa-messages" scroll-y="true" scroll-into-view="{{toView}}" scroll-with-animation="true">
+
+    <!-- 没有任何消息时的欢迎语与热搜 -->
+    <block wx:if="{{!messages.length}}">
+      <view class="qa-welcome">
+        <view class="qa-welcome-avatar">
+          <image class="qa-welcome-icon" src="../../icons/0650DF812ED2DB105A4808F124494662.png"></image>
+        </view>
+        <view class="qa-gap"></view>
+        <view class="leftMsg">欢迎，这里是智能问答机器人！可以直接提问，也可以连续追问（例如先问「张三的职称是什么」，再问「他属于哪个学院」）。下面给您推荐几个热搜问题:</view>
       </view>
-      <open-data style='width: 11vw; height: 11vw; border-radius: 10rpx;' type="userAvatarUrl"></open-data>
-    </view>
-    
-    <view  class="renewhotnum" id='msg-{{index}}' style='display: flex; padding: 2vw 11vw 2vw 2vw;'>
-      <view style='width: 11vw; height: 11vw;'>
-        <image style='width: 11vw; height: 11vw; border-radius: 10rpx;' src='../../icons/0650DF812ED2DB105A4808F124494662.png'></image>
+
+      <view class="qa-hot" wx:if="{{hotyes == 1}}">
+        <view class="qa-hot-indent"></view>
+        <view class="qa-hot-list">
+          <block wx:for="{{hotQuestions}}" wx:key="question">
+            <view class="hotques" data-question="{{item.question}}" bindtap="tapHotQuestion"
+                  style="background-color: rgb(189, 255, 224); border-radius: 10rpx;">NO{{index + 1}}. {{item.question}}</view>
+            <view class="qa-hot-gap" wx:if="{{index < hotQuestions.length - 1}}"></view>
+          </block>
+        </view>
       </view>
-      <view style='width: 4vw; height: 11vw; margin-left: 0.5vw; display: flex; align-items: center; z-index: 9;'>
+    </block>
+
+    <!-- 消息列表：用户提问在右，助手回答在左 -->
+    <block wx:for="{{messages}}" wx:key="key" wx:for-item="item" wx:for-index="index">
+
+      <view wx:if="{{item.isUser}}" id="msg-{{index}}" class="qa-row qa-row-right">
+        <view class="qa-bubble-col qa-bubble-col-right">
+          <view class="rightMsg">{{item.content}}</view>
+          <view class="qa-rewrite" wx:if="{{item.rewriteApplied}}">已结合上下文理解为：{{item.resolvedQuestion}}</view>
+        </view>
+        <view class="qa-avatar-gap"></view>
+        <open-data class="qa-avatar" type="userAvatarUrl"></open-data>
       </view>
-      
-      <view class='leftMsg'>{{item.content}}</view>
+
+      <view wx:else id="msg-{{index}}" class="qa-row qa-row-left">
+        <image class="qa-avatar" src="../../icons/0650DF812ED2DB105A4808F124494662.png"></image>
+        <view class="qa-avatar-gap"></view>
+        <view class="qa-bubble-col">
+          <view class="leftMsg {{item.pending ? 'qa-pending' : ''}}">{{item.content || '（无正文）'}}</view>
+
+          <view class="qa-status" wx:if="{{item.statusText}}">{{item.statusText}}</view>
+
+          <!-- 知识来源：默认折叠，点击展开真实 Evidence -->
+          <view class="qa-evidence-toggle" wx:if="{{item.evidence.length}}"
+                bindtap="toggleEvidence" data-index="{{index}}">
+            {{item.showEvidence ? '收起来源' : '查看来源（' + item.evidence.length + '）'}}
+          </view>
+          <view class="qa-evidence" wx:if="{{item.showEvidence}}">
+            <view class="qa-evidence-item" wx:for="{{item.evidence}}" wx:for-item="ev" wx:key="evidenceId">
+              <view class="qa-evidence-head">
+                <text class="qa-tag">{{ev.sourceType}}</text>
+                <text class="qa-evidence-id">{{ev.evidenceId}}</text>
+              </view>
+              <view class="qa-evidence-content">{{ev.content}}</view>
+              <view class="qa-evidence-source" wx:if="{{ev.sourceId}}">来源：{{ev.sourceId}}</view>
+            </view>
+          </view>
+        </view>
+
+        <image wx:if="{{!item.pending && item.answer}}" class="qa-collect" bindtap="doCollect" data-index="{{index}}"
+               src="{{item.collected ? '../../icons/collected.png' : '../../icons/collect2.png'}}"></image>
+      </view>
+
+    </block>
+
+    <view class="qa-bottom-placeholder"></view>
+  </scroll-view>
+
+  <!-- 键盘输入 -->
+  <view wx:if="{{nowInput == 1}}" class="inputRoom qa-inputbar">
+    <image bindtap="inputchange" class="qa-mode-icon" src="../../icons/c2.png" mode="widthFix"></image>
+    <input bindinput="onInput" bindconfirm="sendClick" value="{{inputVal}}" confirm-type="send"
+           bindfocus="focus" bindblur="blur" placeholder="输入问题，回车发送"
+           style="width: 80%; height:initial; display: block; box-sizing: border-box"></input>
+  </view>
+
+  <!-- 语音输入 -->
+  <view wx:elif="{{nowInput == 2}}" class="inputRoom qa-inputbar">
+    <image bindtap="inputchange" class="qa-mode-icon" src="../../icons/text.png" mode="widthFix"></image>
+    <button class="saybutton" type="primary" bindtouchstart="start_say" bindtouchend="end_say"
+            style="width: 80%; height: min-content; display: block; font-size: small; box-sizing: border-box">按住这里说话</button>
+  </view>
+
+  <!-- 语音识别结果确认 -->
+  <view wx:elif="{{nowInput == 3}}" class="result" style="height: 80vw;">
+    <view style="height: 70%; padding: 2vw 2vw 2vw 2vw;">
+      {{voiceResult}}
+      <button bindtap="resay" style="top: 60%">重说一遍</button>
+      <button bindtap="sendVoice" style="top: 65%">点击发送</button>
     </view>
   </view>
 
-
-  <!-- <view class='scrollMsg'> -->
-  <block wx:key="key" wx:for='{{msgList}}' wx:for-index="index">
-
-    <!-- 单个消息1 用户发出（右） -->
-    <view wx:if='{{item.speaker=="customer"}}' id='msg-{{index}}' style='display: flex; justify-content: flex-end; padding: 2vw 2vw 2vw 11vw;'>
-      <view class='rightMsg'>{{item.content}}</view>
-      <view style='width: 4vw; height: 11vw; margin-right: 0.5vw; display: flex; flex-wrap: wrap; align-items: center; z-index: 9;'>
-      </view>
-      <open-data style='width: 11vw; height: 11vw; border-radius: 10rpx;' type="userAvatarUrl"></open-data>
-    </view>
-
-    <!-- 单个消息2 客服发出（左） -->
-    <view wx:else if='{{item.speaker=="server"}}' id='msg-{{index}}' style='display: flex; padding: 2vw 11vw 2vw 2vw;'>
-      <view style='width: 11vw; height: 11vw;'>
-        <image style='width: 11vw; height: 11vw; border-radius: 10rpx;' src='../../icons/0650DF812ED2DB105A4808F124494662.png'></image>
-      </view>
-      <view style='width: 4vw; height: 11vw; margin-left: 0.5vw; display: flex; align-items: center; z-index: 9;'>
-
-      </view>
-      <view class='leftMsg'>{{item.content}}</view>
-      <!-- <view style="padding: 2vw 2vw;font-size: 35rpx;"> -->
-      <!-- <image style='width: 6vw; height: 6vw; border-radius: 10rpx;' src='../../icons/collect2.png'></image>  -->
-      <!-- </view> -->
-    </view>
-
-    <!-- 收藏部分，先判断答案是否被收藏，再选择图标和点击事件 -->
-    
-    <view wx:if='{{item.speaker=="server"}}' class="indexcollect" data-indexnumber="{{index}}" id='msg-{{index}}' style='display: flex; padding: 0vw 11vw 2vw 2vw;'>
-
-      <view style='width: 15vw; height: 1vw; margin-left: 0.5vw; display: flex; align-items: center; z-index: 9;'>
-      </view>
-
-      <image wx:if="{{collect[index]==0}}" bindtap="doCollect" data-nownumber="{{index}}" style='width: 6vw; height: 6vw; border-radius: 10rpx;' src='../../icons/collect2.png'>
-      </image>
-
-      <image wx:else if="{{collect[index]==1}}" bindtap="doCollect" data-nownumber="{{index}}" style='width: 6vw; height: 6vw; border-radius: 10rpx;' src='../../icons/collected.png'>
-      </image>
-
-    </view>
-    <!-- mark:nowid="{{item.id}}" -->
-
-  </block>
-  <!-- </view> -->
-
-
-  <!-- 占位 -->
-  <view style='width: 100%; height: 20vw;'></view>
-</scroll-view>
-<!-- 下方输入法图标以及键盘输入 -->
-<view wx:if="{{nowInput == 1}}" class='inputRoom' >
-  <image bindtap="inputchange" style='width: 8vw; margin-left: 3.2vw;' src='../../icons/c2.png' mode='widthFix'></image>
-  <input bindinput="question" bindconfirm='sendClick' value='{{inputVal}}' confirm-type='send' bindfocus='focus' bindblur='blur' style="width: 80%; height:initial; display: block; box-sizing: border-box"></input>
-</view>
-<!-- 语音输入部分 -->
-<view wx:elif="{{nowInput == 2}}" class='inputRoom' style='bottom: {{VoiceInput}}'>
-  <image bindtap="inputchange" style='bottom: 0; width: 8vw; margin-left: 3.2vw;' src='../../icons/text.png' mode='widthFix'></image>
-  <button class="saybutton" type="primary" bindtouchstart="start_say" bindtouchend="end_say" style="width: 80%; height: min-content; display: block;font-size: small; box-sizing: border-box">按住这里说话</button>
-</view>
-<!-- 发送识别出来的文字的界面 -->
-<view wx:elif="{{nowInput == 3}}" class='result' style='height: 80vw;'>
-  <view style="height: 70%;padding: 2vw 2vw 2vw 2vw;">
-    {{voiceResult}}
-    <button bindtap="resay" value='{{inputVal}}' style="top: 60%">重说一遍</button> 
-    <button bindtap="send" value='{{inputVal}}' style="top: 65%" >点击发送</button>
-  </view>
 </view>

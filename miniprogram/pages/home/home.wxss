@@ -1,36 +1,311 @@
-/* pages/community/community.wxss */
+/* pages/home/home.wxss */
+/* 保留原有气泡、输入栏的视觉；新增会话栏、状态提示与证据折叠的样式。 */
 
 page {
   background-color: #f1f1f1;
+  height: 100%;
 }
 
+/* 整页改为纵向弹性布局：会话栏 + 消息区 + 输入栏，输入栏不再遮挡消息。 */
+.qa-page {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  box-sizing: border-box;
+  background-color: #f1f1f1;
+}
+
+/* ---------- 会话栏 ---------- */
+.qa-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2vw 3vw;
+  background-color: #fff;
+  border-bottom: 1px solid #e6e6e6;
+  flex-shrink: 0;
+}
+
+.qa-picker {
+  flex: 1;
+  min-width: 0;
+  margin-right: 2vw;
+}
+
+.qa-picker-text {
+  display: flex;
+  align-items: center;
+  font-size: 28rpx;
+  color: #444;
+}
+
+.qa-picker-name {
+  max-width: 46vw;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.qa-picker-arrow {
+  margin-left: 1vw;
+  color: #999;
+}
+
+.qa-actions {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.qa-action {
+  font-size: 24rpx;
+  color: #1296db;
+  margin-left: 3vw;
+}
+
+.qa-action-danger {
+  color: #e05a4f;
+}
+
+.qa-meta {
+  padding: 1vw 3vw;
+  font-size: 22rpx;
+  color: #999;
+  background-color: #fff;
+  flex-shrink: 0;
+}
+
+.qa-dot {
+  margin: 0 1.5vw;
+}
+
+/* ---------- 提示条：降级 / 证据不足 / 错误 ---------- */
+.qa-notice {
+  margin: 2vw 3vw 0;
+  padding: 2vw 2.5vw;
+  border-radius: 10rpx;
+  font-size: 24rpx;
+  line-height: 1.5;
+  flex-shrink: 0;
+}
+
+.qa-notice.warn {
+  background-color: #fff7e6;
+  color: #ad6800;
+  border: 1px solid #ffe0a3;
+}
+
+.qa-notice.error {
+  background-color: #fff1f0;
+  color: #a8071a;
+  border: 1px solid #ffccc7;
+}
+
+/* ---------- 消息区 ---------- */
+.qa-messages {
+  flex: 1;
+  width: 100%;
+}
+
+.qa-row {
+  display: flex;
+  align-items: flex-start;
+  padding: 2vw;
+}
+
+.qa-row-right {
+  justify-content: flex-end;
+  padding: 2vw 2vw 2vw 11vw;
+}
+
+.qa-row-left {
+  padding: 2vw 2vw 2vw 2vw;
+}
+
+.qa-avatar {
+  width: 11vw;
+  height: 11vw;
+  border-radius: 10rpx;
+  flex-shrink: 0;
+}
+
+.qa-avatar-gap {
+  width: 4vw;
+  flex-shrink: 0;
+}
+
+.qa-bubble-col {
+  display: flex;
+  flex-direction: column;
+  max-width: 75%;
+}
+
+.qa-bubble-col-right {
+  align-items: flex-end;
+}
+
+.qa-rewrite {
+  margin-top: 1vw;
+  font-size: 22rpx;
+  color: #8a94a6;
+  line-height: 1.5;
+  text-align: right;
+}
+
+.qa-status {
+  margin-top: 1vw;
+  font-size: 22rpx;
+  color: #8a94a6;
+  line-height: 1.5;
+}
+
+.qa-pending {
+  color: #8a94a6;
+}
+
+/* 收藏图标 */
+.qa-collect {
+  width: 6vw;
+  height: 6vw;
+  margin-left: 2vw;
+  margin-top: 2vw;
+  flex-shrink: 0;
+}
+
+/* ---------- 知识来源（默认折叠） ---------- */
+.qa-evidence-toggle {
+  margin-top: 1.5vw;
+  font-size: 22rpx;
+  color: #1296db;
+}
+
+.qa-evidence {
+  margin-top: 1.5vw;
+  padding-top: 1.5vw;
+  border-top: 1px dashed #e0e0e0;
+  width: 100%;
+  /* 气泡很短时，来源内容也需要有足够的宽度，避免被挤成一列单字。 */
+  min-width: 55vw;
+}
+
+.qa-evidence-item {
+  margin-bottom: 2vw;
+}
+
+.qa-evidence-head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 1vw;
+}
+
+.qa-tag {
+  font-size: 20rpx;
+  color: #1296db;
+  background-color: #e8f6fd;
+  padding: 2rpx 10rpx;
+  border-radius: 6rpx;
+  margin-right: 10rpx;
+}
+
+.qa-evidence-id {
+  font-size: 20rpx;
+  color: #a4adbb;
+}
+
+.qa-evidence-content {
+  font-size: 24rpx;
+  color: #4a5568;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.qa-evidence-source {
+  margin-top: 4rpx;
+  font-size: 20rpx;
+  color: #a4adbb;
+}
+
+/* ---------- 欢迎态与热搜 ---------- */
+.qa-welcome {
+  display: flex;
+  padding: 2vw 11vw 2vw 2vw;
+}
+
+.qa-welcome-avatar {
+  width: 11vw;
+  height: 11vw;
+  flex-shrink: 0;
+}
+
+.qa-welcome-icon {
+  width: 11vw;
+  height: 11vw;
+  border-radius: 10rpx;
+}
+
+.qa-gap {
+  width: 4vw;
+  flex-shrink: 0;
+}
+
+.qa-hot {
+  display: flex;
+  padding: 0 11vw 2vw 2vw;
+  line-height: 1.5em;
+}
+
+.qa-hot-indent {
+  width: 15vw;
+  flex-shrink: 0;
+}
+
+.qa-hot-list {
+  flex: 1;
+  min-width: 0;
+}
+
+.hotques {
+  font-size: 35rpx;
+  color: #444;
+  line-height: 6vw;
+  padding: 2vw 2.5vw;
+  word-break: break-all;
+}
+
+.qa-hot-gap {
+  height: 2vw;
+}
+
+.qa-bottom-placeholder {
+  width: 100%;
+  height: 4vw;
+}
+
+/* ---------- 输入栏 ---------- */
 .inputRoom {
   width: 100vw;
   height: 16vw;
   border-top: 1px solid #cdcdcd;
   background-color: #f1f1f1;
-  position: fixed;
-  bottom: 0;
   display: flex;
   align-items: center;
   z-index: 20;
+  flex-shrink: 0;
 }
 
-.VoiceInput{
-  width: 100vw;
-  height: 16vw;
-  border-top: 1px solid #cdcdcd;
-  background-color: #f1f1f1;
-  position: fixed;
-  bottom: 0;
-  display: flex;
-  align-items: center;
-  z-index: 20;
+/* 首页把输入栏放回文档流底部，避免固定定位遮挡最后一条消息。 */
+.qa-inputbar {
+  position: static;
 }
-.result{
+
+.qa-mode-icon {
+  width: 8vw;
+  margin-left: 3.2vw;
+}
+
+.result {
   width: 100%;
   height: 80vw;
-  background-color:rgba(139, 172, 190, 0.932);
+  background-color: rgba(139, 172, 190, 0.932);
   color: white;
   position: fixed;
   bottom: 0;
@@ -38,27 +313,6 @@ page {
   align-items: center;
   z-index: 20;
   justify-content: center;
-}
-.send{
-  width: 30%;
-  color:white; 
-  margin-right: 20%;
-  height:min-content; 
-  text-align:center; 
-  display: block;
-  font-size: small; 
-  box-sizing: border-box; 
-  top: 70%;
-}
-.resay{
-  width: 30%;
-  margin-left: 20%; 
-  height:min-content; 
-  text-align:center; 
-  display: block;
-  font-size: small; 
-  box-sizing: border-box; 
-  top: 70%;
 }
 
 input {
@@ -82,8 +336,9 @@ input {
   border-radius: 10rpx;
   word-break: break-all;
   z-index: 10;
-  max-width: 75%;
+  max-width: 100%;
 }
+
 .rightMsg {
   font-size: 35rpx;
   color: rgb(255, 255, 255);
@@ -95,11 +350,10 @@ input {
   margin-right: -1.6vw;
   border-radius: 10rpx;
   z-index: 10;
-  max-width: 75%;
+  max-width: 100%;
 }
 
-.saybutton{
-
+.saybutton {
   transform: translateX(-10%);
   border-radius: 10rpx;
   left: 5%;

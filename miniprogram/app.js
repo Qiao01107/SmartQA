@@ -3,7 +3,9 @@ App({
   globalData: {
     userInfo: null,
     phone: null,
-    msgListd:[]
+    msgListd: [],
+    // 历史页 → 「对话」页的会话定位：tabBar 页面不能带参数，用一个一次性字段传递。
+    pendingSessionId: null
   },
   onLaunch() {
     

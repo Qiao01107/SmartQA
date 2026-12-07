@@ -1,21 +1,46 @@
-<!--pages/user/history/history.wxml-->
+<!--pages/history/history.wxml-->
 <view class="container">
-  <view class="explain">
-    <text>用户搜索历史</text>
-  </view>
-  
-  <scroll-view class="historyBox" scroll-y="true" enable-flex="true" scroll-top="40">
-    <view class="item" wx:if="{{item.speaker == 'customer'}}" wx:for="{{question}}" wx:key="id" wx:for-item="item" data-question="{{item.content}}" bindtap="objectTap">
-      <view class="content">
-        <view class="history" >问题：{{item.content}}</view>
-        <!-- <view class="history" wx:else>{{item.content}}</view> -->
-        <!-- <wxs src="../../../utils/app.wxs" module="tools"/>
-        <view class="answer" >{{tools.substring(item.searchAnswerGraph,16)}}</view>
-         -->
-      </view>
-      <view class="date">{{item.speakDate}}</view>
-    </view>
-  </scroll-view>
-  <button class="btn1" bindtap="clean" >清除历史记录</button>
-</view>
 
+  <scroll-view class="historyScroll" scroll-y="true">
+
+    <!-- 一、智能问答会话（多轮，含证据，可继续追问） -->
+    <view class="explain">智能问答会话</view>
+    <view class="sectionTip">多轮对话记录，点按可回到「对话」页继续追问</view>
+
+    <view class="sessionList">
+      <view class="sessionItem" wx:for="{{sessions}}" wx:key="sessionId"
+            data-sessionid="{{item.sessionId}}" bindtap="tapSession">
+        <view class="sessionTitle">{{item.label}}</view>
+        <view class="sessionMeta">
+          <text>{{item.statusLabel}}</text>
+          <text class="dot">·</text>
+          <text>第 {{item.turnCount}} 轮</text>
+        </view>
+        <view class="sessionTime">{{item.activeLabel}}</view>
+      </view>
+      <view class="empty" wx:if="{{sessionLoading}}">正在加载会话…</view>
+      <view class="empty" wx:if="{{!sessionLoading && !sessions.length}}">还没有会话，去「对话」页提问会自动创建</view>
+      <view class="empty" wx:if="{{sessionError}}">{{sessionError}}</view>
+    </view>
+
+    <!-- 二、旧版单轮搜索历史（只存了问题，不重新生成答案） -->
+    <view class="explain explainSecond">旧版单轮搜索历史</view>
+    <view class="sectionTip">该部分仅保存问题原文，不含当时的回答</view>
+
+    <view class="historyBox">
+      <block wx:for="{{question}}" wx:key="content" wx:for-item="item">
+        <view class="item" wx:if="{{item.speaker == 'customer'}}" data-question="{{item.content}}" bindtap="objectTap">
+          <view class="content">
+            <view class="history">问题：{{item.content}}</view>
+          </view>
+          <view class="date">{{item.speakDate}}</view>
+        </view>
+      </block>
+      <view class="empty" wx:if="{{!historyLoading && !question.length}}">暂无旧版搜索历史</view>
+    </view>
+
+    <view class="bottomGap"></view>
+  </scroll-view>
+
+  <button class="btn1" bindtap="clean">清除旧版搜索历史</button>
+</view>

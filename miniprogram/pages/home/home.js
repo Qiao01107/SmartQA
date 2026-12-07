@@ -1,1112 +1,723 @@
-// pages/community/community.js
-//ll
+// pages/home/home.js
+// 原有问答首页（tabBar「对话」）。
+//
+// M8 修正：智能问答不再是一个独立聊天业务，而是本页原有问答能力的升级。
+// 文字与语音提问统一走 POST /qa/ask（带 sessionId / requestId / isVoice），
+// 会话、上下文、历史、证据、降级提示都在这一页内完成；视觉沿用原有气泡与输入栏。
 const { baseUrl } = require('../../utils/config.js');
 const { request } = require('../../utils/request.js');
+const qa = require('../../utils/qa.js');
 
 const app = getApp();
-var inputVal = '';
-var msgList = getApp().globalData.msgListd;
-var windowWidth = wx.getSystemInfoSync().windowWidth;
-var windowHeight = wx.getSystemInfoSync().windowHeight;
-// var keyHeight = 0;
-var now_input = 'text';
-//zj
 const recorderManager = wx.getRecorderManager();
-var wxst; // 语音websocket
-var status = 0;  //  音频的状态
-var iatResult = []; //  识别结果
+
+// 讯飞语音识别参数，保持与改造前一致。
 const searchoptions = {
-  duration: 60000,// 指定录音的时长，单位 ms
-  sampleRate: 8000,// 采样率
-  numberOfChannels: 1,// 录音通道数
-  encodeBitRate: 48000,// 编码码率
-  format: 'PCM',// 音频格式
-  frameSize: 5,// 指定帧大小，单位 KB
-}
-// 初始化数据
-function initData(that) {
-  inputVal = '';
-  msgList = [
-    {
-      speaker: 'customer',
-      contentType: 'text',
-      content: '你好',
-      Collected: -1,
-    },
-    {
-      speaker: 'server',
-      contentType: 'text',
-      content: '你好啊',
-      Collected: -1,
-    }
-  ]
-  that.setData({
-    msgList,
-    inputVal
-  })
-}
+    duration: 60000,   // 指定录音的时长，单位 ms
+    sampleRate: 8000,  // 采样率
+    numberOfChannels: 1, // 录音通道数
+    encodeBitRate: 48000, // 编码码率
+    format: 'PCM',     // 音频格式
+    frameSize: 5       // 指定帧大小，单位 KB
+};
+
+var wxst = null;      // 语音识别 websocket
+var audioStatus = 0;  // 音频帧状态
+var iatResult = [];   // 识别结果分片
 
 Page({
 
-  // 页面的初始数据
-  data: {
-    question: '问题',
-    answer: '回答',
-    scrollHeight: windowHeight,
-    // 小程序变量
+    data: {
+        // 会话
+        sessions: [],
+        sessionTitles: [],
+        currentIndex: -1,
+        session: null,
+        currentSessionTitle: '',
+        messages: [],
+        loading: true,
+        sending: false,
+        notice: '',
+        noticeType: '',
 
-    nowInput: 1, //当前输入法，1为键盘输入，2为语音输入
-    isCollected: 0, //当前这一条有没有被收藏
-    voiceResult: "语言识别的结果",
-    hotnum: -1,
-    sendornot: 0,
-    hotyes: 0,
-    hotques0:'热搜问题0',
-    hotques1:'热搜问题1',
-    hotques2:'热搜问题2',
-    hotques3:'热搜问题3',
-    hotansw0:'热搜回答0',
-    hotansw1:'热搜回答1',
-    hotansw2:'热搜回答2',
-    hotansw3:'热搜回答3',
-    collect:[],
-  },
+        // 输入
+        nowInput: 1,        // 1 键盘 2 语音 3 语音识别结果确认
+        inputVal: '',
+        voiceResult: '',
+        shows: false,
 
-  question: function (e) {
-    this.data.question = e.detail.value
-  },
+        // 热搜
+        hotyes: 0,
+        hotQuestions: [],
 
-  /**
-   * 生命周期函数--监听页面加载
-   */
-  onLoad: function (options) {
-    initData(this);
-    this.setData({
-      cusHeadIcon: app.globalData.userInfo.avatarUrl,
-    });
-  },
-  onHide:function(res){
-    msgList = getApp().globalData.msgListd;
-  },
-  /**
-   * 获取聚焦
-   */
-  focus: function (e) {
-    // keyHeight = e.detail.height - 60;
-    // this.setData({
-    //   scrollHeight: (windowHeight - keyHeight) + 'px'
-    // });
-    this.setData({
-      toView: 'msg-' + (msgList.length - 1),
-      // inputBottom: keyHeight + 'px'
-    })
+        toView: ''
+    },
 
-    //计算msg高度
-    // calScrollHeight(this, keyHeight);
-  },
-  //失去聚焦(软键盘消失)
-  blur: function (e) {
-    this.setData({
-      // scrollHeight: '100vh',
-      // inputBottom: 0
-    })
-    this.setData({
-      toView: 'msg-' + (msgList.length - 1)
-    })
+    onLoad: function () {
+        this.setData({ nowInput: 1 });
+        this.setupRecorder();
+        this.setupSocketHandlers();
+        this.bootstrapSessions();
+    },
 
-  },
-  /**
-   * 发送点击监听
-   */
-  sendClick: function (e) {
-    var that = this
-    request({ //发送问题接收回答
+    onShow: function () {
+        this.loadHotQuestions();
+        // 历史页选择某个新会话后回到本页：直接切到该会话，而不是新开一个。
+        if (app.globalData && app.globalData.pendingSessionId) {
+            var target = app.globalData.pendingSessionId;
+            app.globalData.pendingSessionId = null;
+            this.openSessionById(target);
+        }
+    },
 
-      url: baseUrl + '/apart',
-      data: {
-        text: that.data.question,
-      },
-      method: 'POST',
-      header: {
-        "Content-Type": "application/json"
-      },
+    /* ==================== 会话 ==================== */
 
-      success: function (res) {
-          that.setData({
-            answer: res.data
-          })
-
-          request({ //如果回答返回成功，则开始判断该问答是否被收藏
-            url: baseUrl + '/get_collectible',
-            data: {
-              phone: getApp().globalData.phone,
-              question: that.data.question,
-              reply: that.data.answer,
-            },
-            method: 'POST',
-            header: {
-              "Content-Type": "application/json"
-            },
-
-            success: function (res) { //如果是否收藏返回成功，则开始赋值
-              if (res.data == true) {
+    /** 进入页面时取会话列表；没有会话就停在欢迎态，等首次提问时自动创建。 */
+    bootstrapSessions: function () {
+        if (this._booting) {
+            return;
+        }
+        this._booting = true;
+        var that = this;
+        qa.listSessions(20, function (err, sessions) {
+            that._booting = false;
+            if (err) {
                 that.setData({
-                  isCollected: 1,
-                  collect: that.data.collect.concat(1, 1),
-                })
-              }
-              else if (res.data == false) {
+                    loading: false,
+                    notice: qa.isAuthExpired(err) ? '' : '会话加载失败，请检查网络后重试',
+                    noticeType: qa.isAuthExpired(err) ? '' : 'error'
+                });
+                return;
+            }
+            if (!sessions.length) {
                 that.setData({
-                  isCollected: 0,
-                  collect: that.data.collect.concat(0, 0),
-                })
-              }
-              msgList.push({
-                speaker: 'customer',
-                contentType: 'text',
-                content: e.detail.value,
-                Collected: that.data.isCollected,
-              },
-                {
-                  speaker: 'server',
-                  contentType: 'text',
-                  content: that.data.answer,
-                  Collected: that.data.isCollected,
-                }),
-                inputVal = '';
-              that.setData({
-                msgList,
-                inputVal,
-              })
-
-          }
-          })
-      },
-      fail: function (res) {
-        wx.showModal({
-          title: '哎呀～',
-          content: '网络不在状态呢！',
-          success: function (res) {
-            if (res.confirm) {
-              console.log('用户点击确定')
-            } else if (res.cancel) {
-              console.log('用户点击取消')
+                    loading: false,
+                    sessions: [],
+                    sessionTitles: [],
+                    currentIndex: -1,
+                    session: null,
+                    currentSessionTitle: '',
+                    messages: []
+                });
+                return;
             }
-          }
-        })
-      }
-    })
-
-    request({
-      url: baseUrl + '/add_chatting',
-      data: {
-        phone: getApp().globalData.phone,
-        speaker: 'customer',
-        content: that.data.question,
-      },
-      method: 'POST',
-      header: {
-        "Content-Type": "application/json"
-      },
-      success: function (res) {
-        console.log('加入聊天历史 ' + res.data)
-      },
-      fail: function (res) {
-        wx.showModal({
-          title: '哎呀～',
-          content: '网络不在状态呢！',
-          success: function (res) {
-            if (res.confirm) {
-              console.log('用户点击确定')
-            } else if (res.cancel) {
-              console.log('用户点击取消')
+            // 历史页可能指定了要打开的会话：列表回来后优先定位到它，而不是默认第一条。
+            var index = 0;
+            if (that._pendingSessionId) {
+                var found = that.indexOfSession(sessions, that._pendingSessionId);
+                if (found >= 0) {
+                    index = found;
+                }
+                that._pendingSessionId = null;
             }
-          }
-        })
-      }
-    })
-  },
+            that.applySession(sessions, index);
+        });
+    },
 
-  //用于热搜模块
-  renewhotnum() {
-    this.setData({
-      hotnum: -1,
-      sendornot: 0
-    })
-  },
-
-  //热搜实现
-
-  sethotnum0() {
-    console.log('NO1');
-    this.setData({
-      hotnum: 0
-    })
-    var that = this;
-    
-    request({
-      url: baseUrl + '/get_collectible',
-      data: {
-        phone: getApp().globalData.phone,
-        question: that.data.hotques0,
-        reply: that.data.hotansw0,
-      },
-      method: 'POST',
-      header: {
-        "Content-Type": "application/json"
-      },
-      success: function (res) {
-        console.log("发送时判断是否已经被收藏：");
-        console.log(res.data);
-        if (res.data == true) {
-          that.setData({
-            isCollected: 1,
-            collect: that.data.collect.concat(1,1),
-          })
-        }
-        else if (res.data == false) {
-          that.setData({
-            isCollected: 0,
-            collect: that.data.collect.concat(0,0),
-          })
-        }
-        msgList.push({
-          speaker: 'customer',
-          contentType: 'text',
-          content: that.data.hotques0,
-          Collected:that.data.isCollected,
-        },
-        {
-          speaker: 'server',
-          contentType: 'text',
-          content: that.data.hotansw0,
-          Collected:that.data.isCollected,
-        }
-      )
-      
-      inputVal = '';
-      that.setData({
-        msgList,
-        inputVal,
-      });
-        console.log('发送时iscollected的值为'+that.data.isCollected)
-      }
-    })
-    
-   
-    request({
-      url: baseUrl + '/add_chatting',
-      data: {
-        phone: getApp().globalData.phone,
-        speaker: 'customer',
-        content: that.data.hotques0,
-      },
-      method: 'POST',
-      header: {
-        "Content-Type": "application/json"
-      },
-      success: function (res) {
-        console.log('加入聊天历史 '+res.data)
-      },
-      fail: function (res) {
-        wx.showModal({
-          title: '哎呀～',
-          content: '网络不在状态呢！',
-          success: function (res) {
-            if (res.confirm) {
-              console.log('用户点击确定')
-            } else if (res.cancel) {
-              console.log('用户点击取消')
+    indexOfSession: function (sessions, sessionId) {
+        for (var i = 0; i < (sessions || []).length; i++) {
+            if (sessions[i].sessionId === sessionId) {
+                return i;
             }
-          }
-        })
-      }
-    })
-  },
+        }
+        return -1;
+    },
 
+    applySession: function (sessions, index) {
+        var safeIndex = index >= 0 && index < sessions.length ? index : 0;
+        var current = sessions[safeIndex] || null;
+        this.setData({
+            sessions: sessions,
+            sessionTitles: sessions.map(qa.sessionLabel),
+            currentIndex: safeIndex,
+            session: current,
+            currentSessionTitle: current ? qa.sessionLabel(current) : '',
+            loading: false,
+            notice: '',
+            noticeType: ''
+        });
+        if (current) {
+            this.loadMessages(current.sessionId);
+        } else {
+            this.setData({ messages: [] });
+        }
+    },
 
-sethotnum1() {
-    console.log('NO1');
-    this.setData({
-      hotnum: 1
-    })
-    var that = this;
-    request({
-      url: baseUrl + '/get_collectible',
-      data: {
-        phone: getApp().globalData.phone,
-        question: that.data.hotques1,
-        reply: that.data.hotansw1,
-      },
-      method: 'POST',
-      header: {
-        "Content-Type": "application/json"
-      },
-      success: function (res) {
-        console.log("发送时判断是否已经被收藏：");
-        console.log(res.data);
-        if (res.data == true) {
-          that.setData({
-            isCollected: 1,
-            collect: that.data.collect.concat(1,1),
-          })
+    openSessionById: function (sessionId) {
+        var that = this;
+        this._pendingSessionId = sessionId;
+        // 会话列表还在加载：交给 bootstrapSessions 的回到逻辑定位，避免被默认第一条覆盖。
+        if (this.data.loading) {
+            return;
         }
-        else if (res.data == false) {
-          that.setData({
-            isCollected: 0,
-            collect: that.data.collect.concat(0,0),
-          })
+        var index = this.indexOfSession(this.data.sessions, sessionId);
+        if (index >= 0) {
+            this._pendingSessionId = null;
+            this.applySession(this.data.sessions, index);
+            return;
         }
-        msgList.push({
-          speaker: 'customer',
-          contentType: 'text',
-          content: that.data.hotques1,
-          Collected:that.data.isCollected,
-        },
-        {
-          speaker: 'server',
-          contentType: 'text',
-          content: that.data.hotansw1,
-          Collected:that.data.isCollected,
-        }
-      )
-      inputVal = '';
-      that.setData({
-        msgList,
-        inputVal,
-      })
-        console.log('发送时iscollected的值为'+that.data.isCollected)
-      }
-    })
+        // 列表里没有（例如刚在别处创建）：重新拉一次列表再定位。
+        qa.listSessions(20, function (err, list) {
+            if (err) {
+                return;
+            }
+            var found = that.indexOfSession(list, sessionId);
+            that._pendingSessionId = null;
+            that.applySession(list, found >= 0 ? found : 0);
+        });
+    },
 
-  request({
-    url: baseUrl + '/add_chatting',
-    data: {
-      phone: getApp().globalData.phone,
-      speaker: 'customer',
-      content: that.data.hotques1,
-    },
-    method: 'POST',
-    header: {
-      "Content-Type": "application/json"
-    },
-    success: function (res) {
-      console.log('加入聊天历史 '+res.data)
-    },
-    fail: function (res) {
-      wx.showModal({
-        title: '哎呀～',
-        content: '网络不在状态呢！',
-        success: function (res) {
-          if (res.confirm) {
-            console.log('用户点击确定')
-          } else if (res.cancel) {
-            console.log('用户点击取消')
-          }
+    createSession: function () {
+        var that = this;
+        if (this.data.sending) {
+            wx.showToast({ title: '正在回答，请稍候', icon: 'none' });
+            return;
         }
-      })
-    }
-  })
-},
+        qa.createSession('', function (err, session) {
+            if (err || !session) {
+                that.setData({
+                    notice: qa.isAuthExpired(err) ? '' : '新建会话失败，请稍后重试',
+                    noticeType: qa.isAuthExpired(err) ? '' : 'error'
+                });
+                return;
+            }
+            var sessions = [session].concat(that.data.sessions);
+            that.applySession(sessions, 0);
+            that.setData({ notice: '已新建会话，上下文从零开始', noticeType: 'warn' });
+        });
+    },
 
+    switchSession: function (e) {
+        var index = Number(e.detail.value);
+        if (isNaN(index) || index === this.data.currentIndex) {
+            return;
+        }
+        if (this.data.sending) {
+            wx.showToast({ title: '正在回答，请稍候', icon: 'none' });
+            return;
+        }
+        this.applySession(this.data.sessions, index);
+    },
 
-  sethotnum2() {
-    console.log('NO1');
-    this.setData({
-      hotnum: 2
-    })
-    var that = this;
-    request({
-      url: baseUrl + '/get_collectible',
-      data: {
-        phone: getApp().globalData.phone,
-        question: that.data.hotques2,
-        reply: that.data.hotansw2,
-      },
-      method: 'POST',
-      header: {
-        "Content-Type": "application/json"
-      },
-      success: function (res) {
-        console.log("发送时判断是否已经被收藏：");
-        console.log(res.data);
-        if (res.data == true) {
-          that.setData({
-            isCollected: 1,
-            collect: that.data.collect.concat(1,1),
-          })
+    resetContext: function () {
+        var that = this;
+        var session = this.data.session;
+        if (!session) {
+            this.setData({ notice: '当前还没有会话，直接提问会自动创建', noticeType: 'warn' });
+            return;
         }
-        else if (res.data == false) {
-          that.setData({
-            isCollected: 0,
-            collect: that.data.collect.concat(0,0),
-          })
-        }
-        msgList.push({
-          speaker: 'customer',
-          contentType: 'text',
-          content: that.data.hotques2,
-          Collected:that.data.isCollected,
-        },
-        {
-          speaker: 'server',
-          contentType: 'text',
-          content: that.data.hotansw2,
-          Collected:that.data.isCollected,
-        }
-      )
-      inputVal = '';
-      that.setData({
-        msgList,
-        inputVal,
-      });
-        console.log('发送时iscollected的值为'+that.data.isCollected)
-      }
-    })
-  request({
-    url: baseUrl + '/add_chatting',
-    data: {
-      phone: getApp().globalData.phone,
-      speaker: 'customer',
-      content: that.data.hotques2,
-    },
-    method: 'POST',
-    header: {
-      "Content-Type": "application/json"
-    },
-    success: function (res) {
-      console.log('加入聊天历史 '+res.data)
-    },
-    fail: function (res) {
-      wx.showModal({
-        title: '哎呀～',
-        content: '网络不在状态呢！',
-        success: function (res) {
-          if (res.confirm) {
-            console.log('用户点击确定')
-          } else if (res.cancel) {
-            console.log('用户点击取消')
-          }
-        }
-      })
-    }
-  })
-},
-
-sethotnum3() {
-  console.log('NO1');
-  this.setData({
-    hotnum: 3
-  })
-  var that = this;
-  request({
-    url: baseUrl + '/get_collectible',
-    data: {
-      phone: getApp().globalData.phone,
-      question: that.data.hotques3,
-      reply: that.data.hotansw3,
-    },
-    method: 'POST',
-    header: {
-      "Content-Type": "application/json"
-    },
-    success: function (res) {
-      console.log("发送时判断是否已经被收藏：");
-      console.log(res.data);
-      if (res.data == true) {
-        that.setData({
-          isCollected: 1,
-          collect: that.data.collect.concat(1,1),
-        })
-      }
-      else if (res.data == false) {
-        that.setData({
-          isCollected: 0,
-          collect: that.data.collect.concat(0,0),
-        })
-      }
-      msgList.push({
-        speaker: 'customer',
-        contentType: 'text',
-        content: that.data.hotques3,
-        Collected:that.data.isCollected,
-      },
-      {
-        speaker: 'server',
-        contentType: 'text',
-        content: that.data.hotansw3,
-        Collected:that.data.isCollected,
-      }
-    )
-    inputVal = '';
-    that.setData({
-      msgList,
-      inputVal,
-    });
-      console.log('发送时iscollected的值为'+that.data.isCollected)
-    }
-  })
-request({
-  url: baseUrl + '/add_chatting',
-  data: {
-    phone: getApp().globalData.phone,
-    speaker: 'customer',
-    content: that.data.hotques3,
-  },
-  method: 'POST',
-  header: {
-    "Content-Type": "application/json"
-  },
-  success: function (res) {
-    console.log('加入聊天历史 '+res.data)
-  },
-  fail: function (res) {
-    wx.showModal({
-      title: '哎呀～',
-      content: '网络不在状态呢！',
-      success: function (res) {
-        if (res.confirm) {
-          console.log('用户点击确定')
-        } else if (res.cancel) {
-          console.log('用户点击取消')
-        }
-      }
-    })
-  }
-})
-},
-
-  // 下面是收藏部分
-  doCollect(e) {
-    let nownum = e.currentTarget.dataset.nownumber; //获取当前赞标签的序号（它和回答的序号相同）
-    console.log('序号'+nownum);
-    let quenum = nownum-1; //问题的序号
-    let ansnum = nownum;   //回答的序号
-    //获取此条问答是否被收藏成功
-    var that=this
-    request({
-      url: baseUrl + '/get_collectible',
-      data: {
-        phone: getApp().globalData.phone,
-        question: msgList[quenum].content,
-        reply: msgList[ansnum].content,
-      },
-      method: 'POST',
-      header: {
-        "Content-Type": "application/json"
-      },
-      success: function (res) {
-        console.log("这里是docollect的判断函数1"),
-        console.log("问题是否已经被收藏："+res.data);
-        if (res.data == true) {
-          msgList[quenum].Collected = 1 ;
-          msgList[ansnum].Collected = 1 ;
-          console.log('msg.collected现在的值为：'+msgList[ansnum].Collected);
-        }
-        else if (res.data == false) {
-          msgList[quenum].Collected = 0 ;
-          msgList[ansnum].Collected = 0 ;
-          console.log('msg.collected现在的值为：'+msgList[ansnum].Collected);
-        }
-      }
-    })
-    if(msgList[nownum].Collected == 1){
-      var that=this
-      console.log("if ==1:接下来取消收藏")
-          request({
-            url: baseUrl + '/remove_collectible',
-            method: "POST",
-            data: {
-              phone: getApp().globalData.phone,
-              question: msgList[quenum].content,
-              reply: msgList[ansnum].content
-            },
-            header: {
-              "Content-Type": "application/json"
-            },
+        wx.showModal({
+            title: '重置上下文',
+            content: '重置后新的提问不再引用之前的对话，历史消息仍然保留。确认继续？',
             success: function (res) {
-              console.log("判断是否取消收藏：");
-              console.log(res.data);
-              if (res.data == true) {
-                console.log("取消收藏成功！");
-                msgList[quenum].Collected = 0
-                msgList[ansnum].Collected = 0
-                that.setData({
-                  [`collect[${quenum}]`]:0,
-                  [`collect[${ansnum}]`]:0
-                })
-                console.log('此时'+msgList[ansnum].Collected);
-              }
-              else if (res.data == false) {
-                console.log("取消收藏失败！");
-              }
-            }
-          })
-    }
-    else if(msgList[nownum].Collected == 0){ 
-      console.log("if ==0:接下来进行收藏") 
-      var that=this
-      request({
-        url: baseUrl + '/add_collectible',
-        data: {
-          phone: getApp().globalData.phone,
-          question: msgList[quenum].content,
-          reply: msgList[ansnum].content
-        },
-        method: "POST",
-        header: {
-          "Content-Type": "application/json"
-        },
-        success: function (res) {
-          console.log("判断是否成功收藏：");
-          console.log(res.data);
-          if (res.data == true) {
-            console.log("收藏成功！");
-            msgList[quenum].Collected = 1;
-            msgList[ansnum].Collected = 1;
-            that.setData({
-              [`collect[${quenum}]`]:1,
-              [`collect[${ansnum}]`]:1
-            })
-          }
-          else if (res.data == false) {
-            console.log('收藏失败。。。。');
-          }
-        }
-      }) 
-  }
-},
-
-  // 语音文字输入法切换
-  inputchange() {
-    console.log(this)
-    if (this.data.nowInput == 1) {
-      this.setData({
-        nowInput: 2
-      })
-    }
-    else if (this.data.nowInput == 2) {
-      this.setData({
-        nowInput: 1
-      })
-    }
-  },
-  resay(){
-    this.setData({
-      nowInput: 2
-    })
-  },
-  // 后面全是语音识别功能  
-  getUrl() {
-    request({
-      url: baseUrl + '/url',//  服务器地址
-      method: 'GET',
-      header: {
-        'content-type': 'application/json' //  默认值
-      },
-      success(result) {
-        apiUrl = result.data;
-        console.log(apiUrl);
-      }
-    })
-  },
-
-  start_say() {
-    var that = this;
-
-    wx.getSetting({//   查看用户有没有开启语音权限
-      success(res) {
-        if (res.authSetting['scope.record']) {
-          wx.authorize({
-            scope: 'scope.record',
-            success() {
-              var xfurl = "";
-              console.log("开始获取录音权鉴"),
-
-                request({//  请求接口 获取讯飞语音鉴权
-                  url: baseUrl + '/url',
-                  // url:baseUrl + '/url',
-                  method: "GET",
-                  header: {
-                    //'Content-Type': 'application/x-www-form-urlencoded'
-                    'content-type': 'application/json' //   默认值
-                  },
-                  success: function (res) {
-                    console.log("下面是res");
-                    console.log(res);
-                    if (
-                      res.statusCode == "200" && res.data
-                    ) {
-                      xfurl = res.data;
-                      console.log(xfurl);
-                      console.log("开始访问讯飞");
-
-                      wxst = wx.connectSocket({ //   开启websocket连接
-                        url: xfurl,
-                        method: 'GET',
-                        header: {
-                          'content-type': 'application/json'
-                        },
-                        success: function (res) {
-                          that.setData({//  我这里是个遮罩层 开启他
-                            shows: true,
-                          })
-                          console.log("获取录音权鉴成功");
-                          recorderManager.start(searchoptions);//  开始录音
-                          console.log("录音成功");
-                        }
-                      });
-                    } else {
-
-                      wx.showToast({
-                        title: '获取语音鉴权失败1',
-                        icon: 'none',
-                        mask: true,
-                        duration: 3000
-                      })
+                if (!res.confirm) {
+                    return;
+                }
+                qa.resetContext(session.sessionId, function (err) {
+                    if (err) {
+                        that.setData({
+                            notice: qa.isAuthExpired(err) ? '' : '重置失败，请稍后重试',
+                            noticeType: qa.isAuthExpired(err) ? '' : 'error'
+                        });
+                        return;
                     }
-                  },
-                  fail: function () {
-                    wx.showToast({
-                      title: '获取语音鉴权失败2',
-                      icon: 'none',
-                      mask: true,
-                      duration: 3000
-                    })
-                  }
-                })
-            },
-            fail() {
-              wx.showModal({  //====> 授权
-                title: '提示',
-                content: '您未授权录音，功能将无法使用',
-                showCancel: true,
-                confirmText: "授权",
-                confirmColor: "#52a2d8",
-                success: function (res) {
-                  if (res.confirm) {
-                    //确认则打开设置页面（重点）
-                    wx.openSetting({
-                      success: (res) => {
-                        console.log(res.authSetting);
-                        if (!res.authSetting['scope.record']) {
-                          //未设置录音授权
-                          console.log("未设置录音授权");
-                          self.setData({
-                            show: 0
-                          })
-                          wx.showModal({
+                    that.setData({ notice: '上下文已重置，历史消息仍然保留', noticeType: 'warn' });
+                    that.refreshSession(session.sessionId);
+                });
+            }
+        });
+    },
+
+    closeSession: function () {
+        var that = this;
+        var session = this.data.session;
+        if (!session) {
+            return;
+        }
+        wx.showModal({
+            title: '关闭会话',
+            content: '关闭后不能再在该会话里提问，历史仍可查看。确认关闭？',
+            success: function (res) {
+                if (!res.confirm) {
+                    return;
+                }
+                qa.closeSession(session.sessionId, function (err) {
+                    if (err) {
+                        that.setData({
+                            notice: qa.isAuthExpired(err) ? '' : '关闭失败，请稍后重试',
+                            noticeType: qa.isAuthExpired(err) ? '' : 'error'
+                        });
+                        return;
+                    }
+                    that.setData({ notice: '会话已关闭，可新建会话继续提问', noticeType: 'warn' });
+                    that.refreshSession(session.sessionId);
+                });
+            }
+        });
+    },
+
+    refreshSession: function (sessionId) {
+        var that = this;
+        qa.fetchSession(sessionId, function (err, session) {
+            if (err || !session) {
+                return;
+            }
+            var sessions = that.data.sessions.map(function (item) {
+                return item.sessionId === sessionId ? session : item;
+            });
+            var index = that.data.currentIndex;
+            that.setData({
+                sessions: sessions,
+                sessionTitles: sessions.map(qa.sessionLabel),
+                session: sessions[index] || session,
+                currentSessionTitle: qa.sessionLabel(sessions[index] || session)
+            });
+        });
+    },
+
+    /* ==================== 消息 ==================== */
+
+    loadMessages: function (sessionId) {
+        if (!sessionId) {
+            this.setData({ messages: [] });
+            return;
+        }
+        var that = this;
+        // 会话切换很快时，旧请求可能后返回；用序号丢弃过期响应，避免上下文串到别的会话。
+        var seq = (this._msgSeq || 0) + 1;
+        this._msgSeq = seq;
+        qa.fetchMessages(sessionId, qa.DEFAULT_MESSAGE_LIMIT, function (err, list) {
+            if (seq !== that._msgSeq) {
+                return;
+            }
+            if (err) {
+                that.setData({
+                    notice: qa.isAuthExpired(err) ? '' : '历史消息加载失败',
+                    noticeType: qa.isAuthExpired(err) ? '' : 'error'
+                });
+                return;
+            }
+            qa.listCollectibles(function (cerr, items) {
+                if (seq !== that._msgSeq) {
+                    return;
+                }
+                var messages = qa.decorateMessages(list, items || []);
+                that.setData({ messages: messages });
+                that.scrollToBottom(messages.length);
+            });
+        });
+    },
+
+    /** 提交后先本地占位，避免用户盯着静止页面等答案。 */
+    appendPending: function (question) {
+        var messages = this.data.messages.slice();
+        var stamp = Date.now();
+        messages.push({
+            key: 'p' + stamp + '-u',
+            pending: true,
+            isUser: true,
+            content: question,
+            statusText: '',
+            evidence: [],
+            showEvidence: false,
+            collected: 0,
+            question: question,
+            answer: ''
+        });
+        messages.push({
+            key: 'p' + stamp + '-a',
+            pending: true,
+            isUser: false,
+            content: '正在检索知识库…',
+            statusText: '',
+            evidence: [],
+            showEvidence: false,
+            collected: 0,
+            question: question,
+            answer: ''
+        });
+        this.setData({ messages: messages });
+        this.scrollToBottom(messages.length);
+    },
+
+    toggleEvidence: function (e) {
+        var index = Number(e.currentTarget.dataset.index);
+        var message = this.data.messages[index];
+        if (!message) {
+            return;
+        }
+        var patch = {};
+        patch['messages[' + index + '].showEvidence'] = !message.showEvidence;
+        this.setData(patch);
+    },
+
+    scrollToBottom: function (length) {
+        if (!length) {
+            return;
+        }
+        this.setData({ toView: 'msg-' + (length - 1) });
+    },
+
+    /* ==================== 统一提问 ==================== */
+
+    /** 文字提问入口（键盘回车）。 */
+    sendClick: function () {
+        this.submit(this.data.inputVal, false);
+    },
+
+    /** 热搜问题同样走统一问答，不再直接展示预置答案。 */
+    tapHotQuestion: function (e) {
+        var question = e.currentTarget.dataset.question;
+        if (question) {
+            this.submit(question, false);
+        }
+    },
+
+    /**
+     * 文字与语音唯一的发送逻辑。
+     *
+     * @param text 问题原文
+     * @param isVoice 是否来自语音输入（仅作来源标记）
+     */
+    submit: function (text, isVoice) {
+        var that = this;
+        var question = (text || '').trim();
+        if (!question) {
+            wx.showToast({ title: '请先输入问题', icon: 'none' });
+            return;
+        }
+        // 重复点击 / 重复回车只允许一次提交，配合 requestId 保证不会写出两条问答。
+        if (this.data.sending) {
+            wx.showToast({ title: '正在回答，请稍候', icon: 'none' });
+            return;
+        }
+
+        this.setData({ sending: true, notice: '', noticeType: '', inputVal: '' });
+        this.appendPending(question);
+
+        this.ensureSession(function (session) {
+            if (!session) {
+                that.setData({
+                    sending: false,
+                    notice: '会话创建失败，本轮问题未提交',
+                    noticeType: 'error',
+                    inputVal: isVoice ? '' : question
+                });
+                that.loadMessages(that.data.session ? that.data.session.sessionId : '');
+                return;
+            }
+            if (session.status === 'CLOSED') {
+                that.setData({
+                    sending: false,
+                    notice: '该会话已关闭，请新建会话后再提问',
+                    noticeType: 'error',
+                    inputVal: isVoice ? '' : question
+                });
+                that.loadMessages(session.sessionId);
+                return;
+            }
+
+            qa.ask({
+                question: question,
+                sessionId: session.sessionId,
+                requestId: qa.newRequestId(),
+                isVoice: !!isVoice
+            }, function (err, result) {
+                if (err) {
+                    that.setData({
+                        sending: false,
+                        notice: qa.isAuthExpired(err) ? '' : '网络异常，本轮问题未提交成功，可重新发送',
+                        noticeType: qa.isAuthExpired(err) ? '' : 'error',
+                        inputVal: isVoice ? '' : question
+                    });
+                    that.loadMessages(session.sessionId);
+                    return;
+                }
+                if (!result.ok) {
+                    var body = result.body || {};
+                    that.setData({
+                        sending: false,
+                        notice: body.message || '本轮问答未完成',
+                        noticeType: 'error',
+                        inputVal: isVoice ? '' : question
+                    });
+                    that.loadMessages(session.sessionId);
+                    return;
+                }
+
+                var desc = qa.describeResult(result.body);
+                that.setData({
+                    sending: false,
+                    notice: desc.notice,
+                    noticeType: desc.noticeType
+                });
+                // 以服务端落库结果为准刷新：回答正文、证据、状态都来自同一次写入。
+                that.loadMessages(session.sessionId);
+                that.refreshSession(session.sessionId);
+                if (isVoice) {
+                    that.setData({ nowInput: 2, voiceResult: '' });
+                }
+            });
+        });
+    },
+
+    /** 没有会话时自动创建一个，并把 sessionId 记到当前页状态里。 */
+    ensureSession: function (callback) {
+        var that = this;
+        var current = this.data.session;
+        if (current && current.sessionId) {
+            callback(current);
+            return;
+        }
+        qa.createSession('', function (err, session) {
+            if (err || !session || !session.sessionId) {
+                callback(null);
+                return;
+            }
+            var sessions = [session].concat(that.data.sessions);
+            that.setData({
+                sessions: sessions,
+                sessionTitles: sessions.map(qa.sessionLabel),
+                currentIndex: 0,
+                session: session,
+                currentSessionTitle: qa.sessionLabel(session),
+                loading: false
+            });
+            callback(session);
+        });
+    },
+
+    /* ==================== 收藏 ==================== */
+
+    doCollect: function (e) {
+        var that = this;
+        var index = Number(e.currentTarget.dataset.index);
+        var message = this.data.messages[index];
+        if (!message || message.isUser || !message.answer) {
+            return;
+        }
+        var nextCollected = message.collected ? 0 : 1;
+        qa.setCollectible(message.question, message.answer, nextCollected, function (err, ok) {
+            if (err || !ok) {
+                if (!qa.isAuthExpired(err)) {
+                    wx.showToast({ title: '收藏操作失败，请稍后重试', icon: 'none' });
+                }
+                return;
+            }
+            var patch = {};
+            patch['messages[' + index + '].collected'] = nextCollected;
+            that.setData(patch);
+            wx.showToast({ title: nextCollected ? '已收藏' : '已取消收藏', icon: 'none' });
+        });
+    },
+
+    /* ==================== 热搜 ==================== */
+
+    loadHotQuestions: function () {
+        var that = this;
+        request({
+            url: baseUrl + '/hotSearch',
+            method: 'POST',
+            data: {},
+            header: { 'Content-Type': 'application/json' },
+            success: function (res) {
+                var list = Array.isArray(res.data) ? res.data : [];
+                if (!list.length) {
+                    return;
+                }
+                var questions = list.slice(0, 4).map(function (item) {
+                    return { question: item.question || '', answer: item.reply || '' };
+                });
+                that.setData({ hotQuestions: questions, hotyes: 1 });
+            }
+        });
+    },
+
+    /* ==================== 输入法切换 ==================== */
+
+    onInput: function (e) {
+        this.setData({ inputVal: e.detail.value });
+    },
+
+    inputchange: function () {
+        this.setData({ nowInput: this.data.nowInput === 1 ? 2 : 1 });
+    },
+
+    resay: function () {
+        this.setData({ nowInput: 2, voiceResult: '' });
+    },
+
+    /** 语音识别结果确认页的「点击发送」：与文字提问共用同一个 submit。 */
+    sendVoice: function () {
+        this.submit(this.data.voiceResult, true);
+    },
+
+    focus: function () {
+        this.scrollToBottom(this.data.messages.length);
+    },
+
+    blur: function () {
+        this.scrollToBottom(this.data.messages.length);
+    },
+
+    /* ==================== 语音识别（保持原实现） ==================== */
+
+    setupRecorder: function () {
+        var that = this;
+        recorderManager.onStart(function () {
+            audioStatus = 0;
+            iatResult = [];
+            if (wxst) {
+                wxst.send({ status: audioStatus });
+            }
+        });
+        recorderManager.onError(function (res) {
+            console.log('录音出错', res);
+            that.setData({ shows: false });
+        });
+        recorderManager.onStop(function (res) {
+            console.log('recorder stop', res);
+            audioStatus = 2;
+            if (wxst) {
+                wxst.send({
+                    data: '{"data":{"status":2,"audio":"","format":"audio/L16;rate=8000","encoding":"raw"}}'
+                });
+            }
+        });
+        recorderManager.onFrameRecorded(function (res) {
+            var int16Arr = new Int8Array(res.frameBuffer);
+            var base64 = wx.arrayBufferToBase64(int16Arr);
+            if (!wxst) {
+                return;
+            }
+            if (audioStatus === 0) {
+                audioStatus = 1;
+                wxst.send({
+                    data: '{"common":{"app_id":"f78aa034"},"business":{"language":"zh_cn","domain":"iat","accent":"mandarin","dwa":"wpgs","vad_eos":1000},"data":{"status":0,"format":"audio/L16;rate=8000","encoding":"raw","audio":"' + base64 + '"}}'
+                });
+            } else if (audioStatus === 1) {
+                wxst.send({
+                    data: '{"data":{"status":1,"format":"audio/L16;rate=8000","encoding":"raw","audio":"' + base64 + '"}}'
+                });
+            }
+        });
+    },
+
+    setupSocketHandlers: function () {
+        var that = this;
+        wx.onSocketOpen(function () {
+            console.log('语音识别连接已打开');
+        });
+        wx.onSocketError(function (err) {
+            console.log('websocket 连接失败', err);
+            wx.showToast({ title: 'websocket连接失败', icon: 'none', duration: 2000 });
+        });
+        wx.onSocketMessage(function (res) {
+            var data = JSON.parse(res.data);
+            if (data.code !== 0) {
+                console.log('语音识别错误 ' + data.code + ', ' + data.message);
+                return;
+            }
+            if (data.data.status === 2 && wxst) {
+                // 全部返回完毕，关闭连接释放资源。
+                wxst.close();
+            }
+            iatResult[data.data.result.sn] = data.data.result;
+            if (data.data.result.pgs === 'rpl') {
+                data.data.result.rg.forEach(function (i) {
+                    iatResult[i] = null;
+                });
+            }
+            var str = '';
+            iatResult.forEach(function (i) {
+                if (i != null) {
+                    i.ws.forEach(function (j) {
+                        j.cw.forEach(function (k) {
+                            str += k.w;
+                        });
+                    });
+                }
+            });
+            that.setData({ searchKey: str });
+        });
+        wx.onSocketClose(function () {
+            recorderManager.stop();
+            var str = (that.data.searchKey || '').replace(/\s*/g, '');
+            that.setData({ shows: false, voiceResult: str });
+            console.log('语音识别连接已关闭');
+        });
+    },
+
+    start_say: function () {
+        var that = this;
+        wx.getSetting({
+            success: function (res) {
+                if (!res.authSetting['scope.record']) {
+                    wx.showModal({
+                        title: '微信授权',
+                        content: '您当前未开启语音权限，请在右上角设置(···)中开启“录音功能”',
+                        showCancel: false
+                    });
+                    return;
+                }
+                wx.authorize({
+                    scope: 'scope.record',
+                    success: function () {
+                        request({
+                            url: baseUrl + '/url',
+                            method: 'GET',
+                            header: { 'content-type': 'application/json' },
+                            success: function (urlRes) {
+                                if (urlRes.statusCode !== 200 || !urlRes.data) {
+                                    wx.showToast({ title: '获取语音鉴权失败1', icon: 'none', duration: 3000 });
+                                    return;
+                                }
+                                wxst = wx.connectSocket({
+                                    url: urlRes.data,
+                                    method: 'GET',
+                                    header: { 'content-type': 'application/json' },
+                                    success: function () {
+                                        that.setData({ shows: true });
+                                        recorderManager.start(searchoptions);
+                                    }
+                                });
+                            },
+                            fail: function () {
+                                wx.showToast({ title: '获取语音鉴权失败2', icon: 'none', duration: 3000 });
+                            }
+                        });
+                    },
+                    fail: function () {
+                        wx.showModal({
                             title: '提示',
                             content: '您未授权录音，功能将无法使用',
-                            showCancel: false,
-                            success: function (res) {
-
-                            },
-                          })
-                        } else {
-                          //第二次才成功授权
-                          console.log("设置录音授权成功");
-                          // 配置一些东西打开,关闭
-                          self.setData({
-                            status: 2,
-                            show: true,
-                            hideText: false
-                          })
-                          // recorderManager.start(options);
-                        }
-                      },
-                      fail: function () {
-                        console.log("授权设置录音失败");
-                        self.setData({
-                          show: false
-                        })
-                      }
-                    })
-                  } else if (res.cancel) {
-                    console.log("cancel");
-                  }
-                },
-                fail: function () {
-                  console.log("openfail");
-                  self.setData({
-                    show: 0
-                  })
-                }
-              })
-
+                            showCancel: true,
+                            confirmText: '授权',
+                            confirmColor: '#52a2d8',
+                            success: function (modalRes) {
+                                if (modalRes.confirm) {
+                                    wx.openSetting({
+                                        success: function (settingRes) {
+                                            if (!settingRes.authSetting['scope.record']) {
+                                                wx.showModal({
+                                                    title: '提示',
+                                                    content: '您未授权录音，功能将无法使用',
+                                                    showCancel: false
+                                                });
+                                            }
+                                        }
+                                    });
+                                }
+                            }
+                        });
+                    }
+                });
             }
-          })
-        } else {
-          wx.showModal({
-            title: '微信授权',
-            content: '您当前未开启语音权限，请在右上角设置(···)中开启“录音功能”',
-            showCancel: false,
-            success(res) {
-              if (res.confirm) {
-                console.log('用户点击确定')
-              }
-            }
-          })
-        }
-      }
-    })
-  },
+        });
+    },
 
-  //  结束录音
-  end_say() {
-    //  结束录音
-    console.log("结束录音");
-    var that = this;
-    recorderManager.stop();
-    that.setData({//  关闭遮罩层
-      shows: false,
-    })
-    this.setData({
-      nowInput: 3
-    })
-  },
-
-  onShow: function () {
-   
-    var that = this;
-    request({
-      url: baseUrl + '/hotSearch',
-      data: {
-      },
-      method: 'POST',
-      header: {
-        "Content-Type": "application/json"
-      },
-      success:function(res){
-        console.log(res.data)
-        that.setData({
-        hotques0: res.data[0].question,
-        hotansw0: res.data[0].reply,
-        hotques1: res.data[1].question,
-        hotansw1: res.data[1].reply,
-        hotques2: res.data[2].question,
-        hotansw2: res.data[2].reply,
-        hotques3: res.data[3].question,
-        hotansw3: res.data[3].reply,
-        hotyes:1,
-        })
-      },
-    })
-
-
-    recorderManager.onStart(() => {//  开始录音时触发
-      status = 0;
-      iatResult = []
-      console.log('recorder start');
-      wxst.send({ status: status })
-    });
-    recorderManager.onError((res) => {//  错误回调
-      console.log(res);
-    });
-    recorderManager.onStop((res) => {//  结束录音时触发
-      console.log('recorder stop', res)
-      status = 2;
-      var sendsty = '{"data":{"status":2,"audio":"","format":"audio/L16;rate=8000","encoding":"raw"}}'
-      wxst.send({
-        data: sendsty
-      })
-    });
-    recorderManager.onFrameRecorded((res) => {//  每帧触发
-      const { frameBuffer } = res
-      var int16Arr = new Int8Array(res.frameBuffer);
-      const base64 = wx.arrayBufferToBase64(int16Arr)
-      switch (status) {
-        case 0:
-          status = 1;
-          var sendsty = '{"common":{"app_id":"f78aa034"},"business":{"language":"zh_cn","domain":"iat","accent":"mandarin","dwa":"wpgs","vad_eos":1000},"data":{"status":0,"format":"audio/L16;rate=8000","encoding":"raw","audio":"' + base64 + '"}}'
-          wxst.send({
-            data: sendsty
-          })
-          break;
-        case 1:
-          var sendsty = '{"data":{"status":1,"format":"audio/L16;rate=8000","encoding":"raw","audio":"' + base64 + '"}}'
-          wxst.send({
-            data: sendsty
-          })
-          break;
-        default:
-          console.log("default");
-      }
-    })
-  },
-
-
-  onLoad: function (options) {
-
-    this.setData({
-      nowInput: 1
-    })
-    var that = this;
-    wx.onSocketOpen((res) => {//   websocket打开
-      console.log('监听到 WebSocket 连接已打开' + res);
-    })
-    wx.onSocketError((err) => {//  连接失败
-      console.log('websocket连接失败', err);
-      wx.showToast({
-        title: 'websocket连接失败',
-        icon: 'none',
-        duration: 2000,
-        mask: false
-      })
-    })
-    wx.onSocketMessage((res) => {// 接收返回值
-      console.log("接受返回值")
-      var data = JSON.parse(res.data)
-      console.log(data)
-      if (data.code != 0) {
-        console.log("error code " + data.code + ", reason " + data.message)
-        return
-      }
-      let str = ""
-      if (data.data.status == 2) {// 最终识别结果
-        data.data.status == 2 //说明数据全部返回完毕，可以关闭连接，释放资源
-        wxst.close();
-      } else {// 中间识别结果
-      }
-      iatResult[data.data.result.sn] = data.data.result
-      if (data.data.result.pgs == 'rpl') {
-        data.data.result.rg.forEach(i => {
-          iatResult[i] = null
-        })
-      }
-      iatResult.forEach(i => {
-        if (i != null) {
-          i.ws.forEach(j => {
-            j.cw.forEach(k => {
-              str += k.w
-            })
-          })
-        }
-      })
-      that.setData({
-        searchKey: str // 这个是中间的语音识别结果
-      })
-    })
-    wx.onSocketClose((res) => {// WebSocket连接已关闭！
-      var that = this;
-      recorderManager.stop();
-      that.setData({// 把之前开开的遮罩层关上
-        shows: false,
-      })
-      var str = that.data.searchKey;
-      console.log(str);
-      str = str.replace(/\s*/g, "");// 去除空格
-      console.log(str)
-      this.setData({
-        voiceResult: str// 这个是最后确定的语音识别结果
-      })
-      console.log('WebSocket连接已关闭！')
-    })
-  },
-
-  send() {
-    var that = this
-    request({
-      url: baseUrl + '/apart',
-      data: {
-        text: that.data.voiceResult,
-      },
-      method: 'POST',
-      header: {
-        "Content-Type": "application/json"
-      },
-      success: function (res) {
-        that.setData({
-          answer: res.data
-        })
-        request({
-          url: baseUrl + '/get_collectible',
-          data: {
-            phone: getApp().globalData.phone,
-            question: that.data.voiceResult,
-            reply:  that.data.answer,
-          },
-          method: 'POST',
-          header: {
-            "Content-Type": "application/json"
-          },
-          success: function (res) {
-            console.log("发送时判断是否已经被收藏：");
-            console.log(res.data);
-            if (res.data == true) {
-              that.setData({
-                isCollected: 1,
-                collect: that.data.collect.concat(1,1),
-              })
-            }
-            else if (res.data == false) {
-              that.setData({
-                isCollected: 0,
-                collect: that.data.collect.concat(0,0),
-              })
-            }
-            msgList.push({
-              speaker: 'customer',
-              contentType: 'text',
-              content: that.data.voiceResult,
-              Collected:that.data.isCollected,
-            },
-              {
-                speaker: 'server',
-                contentType: 'text',
-                content: that.data.answer,
-                Collected:that.data.isCollected,
-              })
-    
-            inputVal = '';
-            that.setData({
-              msgList,
-              inputVal,
-            });
-            that.setData({
-              nowInput: 2
-            });
-          }
-        })
-        
-      }
-    })
-   
-    request({
-      url: baseUrl + '/add_chatting',
-      data: {
-        phone: getApp().globalData.phone,
-        speaker: 'customer',
-        content: that.data.question,
-      },
-      method: 'POST',
-      header: {
-        "Content-Type": "application/json"
-      },
-      success: function (res) {
-        console.log('加入聊天历史 '+res.data)
-      },
-      fail: function (res) {
-        wx.showModal({
-          title: '哎呀～',
-          content: '网络不在状态呢！',
-          success: function (res) {
-            if (res.confirm) {
-              console.log('用户点击确定')
-            } else if (res.cancel) {
-              console.log('用户点击取消')
-            }
-          }
-        })
-      }
-    })
-  },
-
-  /**
-   * 退回上一页
-   */
-  toBackClick: function () {
-    wx.navigateBack({})
-  }
-
-})
+    end_say: function () {
+        recorderManager.stop();
+        this.setData({ shows: false, nowInput: 3 });
+    }
+});

@@ -81,14 +81,17 @@ Page({
         success(res) {}
       })
     } else {
-      console.log("userInfo", getApp().globalData.userInfo.avatarUrl);
-      that.data.avatarUrl=getApp().globalData.userInfo.avatarUrl;
+      // 注册发生在「还没有账号」的阶段，此时 globalData.userInfo 通常为 null，
+      // 直接取 .avatarUrl 会抛 TypeError 让注册按钮完全无响应，因此做空值兜底。
+      var globalUser = getApp().globalData.userInfo || {};
+      var avatarUrl = globalUser.avatarUrl || '';
+      that.data.avatarUrl = avatarUrl;
       request({
         url: baseUrl + '/wechat_register',
       data:{
         wechatName: that.data.username,
         phone: that.data.phonenumber,
-        profile_picture:getApp().globalData.userInfo.avatarUrl,
+        profile_picture: avatarUrl,
         password: that.data.password,
       },
       method:'POST',
@@ -123,17 +126,13 @@ Page({
             })
           }
         },
-        fail: function (res) {
+        fail: function (err) {
+          // 打印真实失败原因（域名校验 / 连接被拒 / 超时），避免所有问题都只剩一句提示。
+          console.error('[enroll] /wechat_register request fail:', err && err.errMsg);
           wx.showModal({
             title: '哎呀～',
-            content: '网络不在状态呢！',
-            success: function (res) {
-              if (res.confirm) {
-                console.log('用户点击确定')
-              } else if (res.cancel) {
-                console.log('用户点击取消')
-              }
-            }
+            showCancel: false,
+            content: '网络不在状态呢！请确认后端已启动（127.0.0.1:8081）且已关闭域名校验。'
           })
         }
       })

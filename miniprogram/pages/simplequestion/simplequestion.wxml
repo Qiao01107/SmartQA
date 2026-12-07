@@ -1,13 +1,18 @@
 <!--pages/question/simple/simplequestion.wxml-->
 <view class="container">
 
-  <view class="content" >
+  <view class="content">
     <view class="question">
       <text>{{question}}</text>
     </view>
-    <view class="answer">
+
+    <view class="answer" wx:if="{{hasAnswer}}">
       <text>{{answer}}</text>
+    </view>
+
+    <!-- 旧版单轮历史只落库了问题，没有保存当时的回答；这里如实说明，不伪造答案。 -->
+    <view class="answer legacyTip" wx:else>
+      <text>这条旧版搜索历史只保存了问题原文，当时的回答没有落库。如需重新获得回答，请回到「对话」页重新提问。</text>
     </view>
   </view>
 </view>
-
