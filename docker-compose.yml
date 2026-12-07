@@ -10,7 +10,7 @@ services:
       - "127.0.0.1:7474:7474"   # HTTP / Bolt
       - "127.0.0.1:7687:7687"   # Bolt（后端 Driver 使用）
     environment:
-      - NEO4J_AUTH=neo4j/请改成你的Neo4j密码
+      - NEO4J_AUTH=neo4j/${NEO4J_PASSWORD:-请改成你的Neo4j密码}
     volumes:
       - smartqa-neo4j-data-5:/data
     restart: unless-stopped
