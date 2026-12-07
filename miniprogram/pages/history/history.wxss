@@ -136,3 +136,110 @@ page{
 .bottomGap{
   height: 16px;
 }
+
+/* ---------- 会话就地展开：每轮问答与当时的证据 ---------- */
+.sessionExpand{
+  margin-top: 8px;
+  align-self: flex-end;
+  font-size: 13px;
+  color: #1296db;
+}
+
+.sessionDetail{
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #e6e6e6;
+}
+
+.detailItem{
+  display: flex;
+  padding: 6px 0;
+}
+
+.detailRole{
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  line-height: 22px;
+  margin-right: 8px;
+  border-radius: 50%;
+  text-align: center;
+  font-size: 12px;
+  color: #ffffff;
+}
+
+.detailAsk .detailRole{
+  background: #1296db;
+}
+
+.detailAnswer .detailRole{
+  background: #9aa4b2;
+}
+
+.detailBody{
+  flex: 1;
+}
+
+.detailText{
+  font-size: 14px;
+  line-height: 1.6;
+  color: #3d3d3d;
+  word-break: break-all;
+}
+
+.detailRewrite{
+  margin-top: 4px;
+  font-size: 12px;
+  color: #1296db;
+}
+
+.detailEvidenceToggle{
+  margin-top: 6px;
+  font-size: 12px;
+  color: #1296db;
+}
+
+.detailEvidenceEmpty{
+  margin-top: 6px;
+  font-size: 12px;
+  color: #8a94a6;
+}
+
+.detailEvidence{
+  margin-top: 6px;
+  padding: 8px;
+  background: #f2f6fa;
+  border-radius: 4px;
+}
+
+.detailEvidenceItem + .detailEvidenceItem{
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #d9e2ec;
+}
+
+.detailEvidenceHead{
+  margin-bottom: 4px;
+}
+
+.detailTag{
+  padding: 1px 5px;
+  font-size: 11px;
+  color: #1296db;
+  border: 1px solid #b3dcf5;
+  border-radius: 3px;
+}
+
+.detailEvidenceText{
+  font-size: 12px;
+  line-height: 1.6;
+  color: #3d3d3d;
+  word-break: break-all;
+}
+
+.detailEvidenceSource{
+  margin-top: 4px;
+  font-size: 11px;
+  color: #8a94a6;
+  word-break: break-all;
+}

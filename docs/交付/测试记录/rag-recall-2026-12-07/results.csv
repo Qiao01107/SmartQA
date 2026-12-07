@@ -1,0 +1,19 @@
+id,category,question,expected_source,actual_source,expected_decision,actual_decision,direct_answer_present,evidence_count,evidence_ids,source_ids,keyword_found,source_status,verdict,answer,note
+S01,STANDARD,计算机由什么组成,FAQ,FAQ,DIRECT,DIRECT,true,2,EV-f63a1416d2a0da6e|EV-2faa7caaf722e4ac,1|1#bc64aa809dc0eb3a,true,FAQ:OK|TEMPLATE:OK|GRAPH:EMPTY,HIT,计算机由硬件系统和软件系统组成,FAQ 精确命中（question.id=1，score=1.0）
+S02,STANDARD,什么是软件工程,FAQ,FAQ,DIRECT,DIRECT,true,2,EV-0a5c01548deb7b9a|EV-d1bac992a1ba3cd5,2|2#fe7fa263cea707a2,true,FAQ:OK|TEMPLATE:OK|GRAPH:EMPTY,HIT,软件工程是一门研究用工程化方法构建和维护有效、实用和高质量软件的学科,FAQ 精确命中（question.id=2）
+S03,STANDARD,数据结构有哪些,FAQ,FAQ,DIRECT,DIRECT,true,2,EV-c668d99ee47057b2|EV-725668f4a5032b4f,3|3#169fa37168bf56b6,true,FAQ:OK|TEMPLATE:OK|GRAPH:EMPTY,HIT,常见数据结构包括数组、链表、栈、队列、树和图,FAQ 精确命中（question.id=3）
+S04,STANDARD,张三的职称是什么,GRAPH,GRAPH,DIRECT,DIRECT,true,1,EV-29f718efe6830b8e,bid:1|rel:5:5abeb116-0479-4ed7-b060-858e04fce6bc:0|bid:2,true,FAQ:EMPTY|TEMPLATE:EMPTY|GRAPH:OK,HIT,张三的职称是教授,图谱一跳：张三-[职称]->教授
+S05,STANDARD,张三的职称,GRAPH,GRAPH,DIRECT,DIRECT,true,1,EV-29f718efe6830b8e,bid:1|rel:5:5abeb116-0479-4ed7-b060-858e04fce6bc:0|bid:2,true,FAQ:EMPTY|TEMPLATE:EMPTY|GRAPH:OK,HIT,张三的职称是教授,图谱标准短问法（省略「是什么」仍命中同一三元组）
+S06,STANDARD,张三所属什么学院,GRAPH,GRAPH,DIRECT,DIRECT,true,1,EV-895a17614b3c2bb4,bid:1|rel:5:5abeb116-0479-4ed7-b060-858e04fce6bc:2|bid:3,true,FAQ:EMPTY|TEMPLATE:EMPTY|GRAPH:OK,HIT,张三的所属是计算机学院,图谱一跳：张三-[所属]->计算机学院
+S07,STANDARD,计算机由什么组成？,FAQ|TEMPLATE,FAQ,DIRECT,DIRECT,true,2,EV-f63a1416d2a0da6e|EV-2faa7caaf722e4ac,1|1#bc64aa809dc0eb3a,true,FAQ:OK|TEMPLATE:OK|GRAPH:EMPTY,HIT,计算机由硬件系统和软件系统组成,M1 归一化后 FAQ 精确命中；FAQ 失配时由模板兜底（0.8）
+S08,STANDARD,数据结构有哪些？,FAQ|TEMPLATE,FAQ,DIRECT,DIRECT,true,2,EV-c668d99ee47057b2|EV-725668f4a5032b4f,3|3#169fa37168bf56b6,true,FAQ:OK|TEMPLATE:OK|GRAPH:EMPTY,HIT,常见数据结构包括数组、链表、栈、队列、树和图,M1 修复复合词：数据+结构 可拼回模板词「数据结构」
+R01,REWRITE,计算机是由什么组成的,TEMPLATE|FAQ,TEMPLATE,DIRECT,DIRECT,true,1,EV-2faa7caaf722e4ac,1#bc64aa809dc0eb3a,true,FAQ:EMPTY|TEMPLATE:OK|GRAPH:EMPTY,HIT,计算机由硬件系统和软件系统组成,改写：加「是/的」，模板加权 0.8 兜底
+R02,REWRITE,软件工程是什么意思,TEMPLATE,TEMPLATE,DIRECT,DIRECT,true,1,EV-d1bac992a1ba3cd5,2#fe7fa263cea707a2,true,FAQ:EMPTY|TEMPLATE:OK|GRAPH:EMPTY,HIT,软件工程是一门研究用工程化方法构建和维护有效、实用和高质量软件的学科,M1 修复复合词：软件工程 可拆解为模板词 软件+工程（0.8）
+R03,REWRITE,数据结构都包括哪些,TEMPLATE,TEMPLATE,DIRECT,DIRECT,true,1,EV-725668f4a5032b4f,3#169fa37168bf56b6,true,FAQ:EMPTY|TEMPLATE:OK|GRAPH:EMPTY,HIT,常见数据结构包括数组、链表、栈、队列、树和图,M1 修复复合词：数据+结构 拼回「数据结构」；「包括」归一为「组成」
+R04,REWRITE,张三是什么职称,GRAPH,GRAPH,DIRECT,DIRECT,true,1,EV-29f718efe6830b8e,bid:1|rel:5:5abeb116-0479-4ed7-b060-858e04fce6bc:0|bid:2,true,FAQ:EMPTY|TEMPLATE:EMPTY|GRAPH:OK,HIT,张三的职称是教授,改写：语序变化，实体名与关系词仍精确匹配
+R05,REWRITE,张三的职称是啥,GRAPH,GRAPH,DIRECT,DIRECT,true,1,EV-29f718efe6830b8e,bid:1|rel:5:5abeb116-0479-4ed7-b060-858e04fce6bc:0|bid:2,true,FAQ:EMPTY|TEMPLATE:EMPTY|GRAPH:OK,HIT,张三的职称是教授,改写：口语化疑问词，不影响实体+关系匹配
+N01,NO_EVIDENCE,今天天气怎么样,,,INSUFFICIENT,INSUFFICIENT,false,0,,,true,FAQ:EMPTY|TEMPLATE:EMPTY|GRAPH:EMPTY,CORRECT_INSUFFICIENT,,知识库无天气知识，不得生成确定性事实
+N02,NO_EVIDENCE,学校食堂几点开门,,,INSUFFICIENT,INSUFFICIENT,false,0,,,true,FAQ:EMPTY|TEMPLATE:EMPTY|GRAPH:EMPTY,CORRECT_INSUFFICIENT,,知识库无后勤信息
+N03,NO_EVIDENCE,张三的邮箱是什么,,,INSUFFICIENT,INSUFFICIENT,false,0,,,true,FAQ:EMPTY|TEMPLATE:EMPTY|GRAPH:EMPTY,CORRECT_INSUFFICIENT,,实体存在但问题未提及任何真实关系（职称/所属），不得编造三元组
+N04,NO_EVIDENCE,王五的职称是什么,,,INSUFFICIENT,INSUFFICIENT,false,0,,,true,FAQ:EMPTY|TEMPLATE:EMPTY|GRAPH:EMPTY,CORRECT_INSUFFICIENT,,实体不存在，不得把张三的职称套给王五
+N05,NO_EVIDENCE,计算机学院有哪些专业,,,INSUFFICIENT,INSUFFICIENT,false,0,,,true,FAQ:EMPTY|TEMPLATE:EMPTY|GRAPH:EMPTY,CORRECT_INSUFFICIENT,,原 R06 重新分类：知识库无「专业」关系，属无知识依据，不计入改写召回

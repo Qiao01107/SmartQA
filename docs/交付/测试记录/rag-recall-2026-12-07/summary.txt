@@ -1,0 +1,38 @@
+===== RAG 召回评估结果（M1 重测）=====
+总题数: 18
+标准问题命中: 8/8（100.0%）
+改写问题命中: 5/5（100.0%）
+无证据题目正确返回 INSUFFICIENT: 5/5（100.0%）
+无证据误召回: 0/5（误召回率 0.0%）
+改写预期漏检（词法限制，已确认）: 0
+预期漏检但实际命中: 0
+--- 证据记录口径（按实际 Evidence 记录统计）---
+实际返回证据记录: 18 条
+逐题去重后证据记录: 18 条
+同题重复证据记录: 0 条
+sourceId 为空的证据记录: 0 条
+有证据且 sourceId 全部可追溯的题数: 13/13
+单轮证据上限(8)违反次数: 0
+
+--- 逐题结果 ---
+S01 STANDARD | 计算机由什么组成 | 期望 FAQ 实际 FAQ | 证据 2 条 | HIT
+S02 STANDARD | 什么是软件工程 | 期望 FAQ 实际 FAQ | 证据 2 条 | HIT
+S03 STANDARD | 数据结构有哪些 | 期望 FAQ 实际 FAQ | 证据 2 条 | HIT
+S04 STANDARD | 张三的职称是什么 | 期望 GRAPH 实际 GRAPH | 证据 1 条 | HIT
+S05 STANDARD | 张三的职称 | 期望 GRAPH 实际 GRAPH | 证据 1 条 | HIT
+S06 STANDARD | 张三所属什么学院 | 期望 GRAPH 实际 GRAPH | 证据 1 条 | HIT
+S07 STANDARD | 计算机由什么组成？ | 期望 FAQ|TEMPLATE 实际 FAQ | 证据 2 条 | HIT
+S08 STANDARD | 数据结构有哪些？ | 期望 FAQ|TEMPLATE 实际 FAQ | 证据 2 条 | HIT
+R01 REWRITE | 计算机是由什么组成的 | 期望 TEMPLATE|FAQ 实际 TEMPLATE | 证据 1 条 | HIT
+R02 REWRITE | 软件工程是什么意思 | 期望 TEMPLATE 实际 TEMPLATE | 证据 1 条 | HIT
+R03 REWRITE | 数据结构都包括哪些 | 期望 TEMPLATE 实际 TEMPLATE | 证据 1 条 | HIT
+R04 REWRITE | 张三是什么职称 | 期望 GRAPH 实际 GRAPH | 证据 1 条 | HIT
+R05 REWRITE | 张三的职称是啥 | 期望 GRAPH 实际 GRAPH | 证据 1 条 | HIT
+N01 NO_EVIDENCE | 今天天气怎么样 | 期望 - 实际 - | 证据 0 条 | CORRECT_INSUFFICIENT
+N02 NO_EVIDENCE | 学校食堂几点开门 | 期望 - 实际 - | 证据 0 条 | CORRECT_INSUFFICIENT
+N03 NO_EVIDENCE | 张三的邮箱是什么 | 期望 - 实际 - | 证据 0 条 | CORRECT_INSUFFICIENT
+N04 NO_EVIDENCE | 王五的职称是什么 | 期望 - 实际 - | 证据 0 条 | CORRECT_INSUFFICIENT
+N05 NO_EVIDENCE | 计算机学院有哪些专业 | 期望 - 实际 - | 证据 0 条 | CORRECT_INSUFFICIENT
+
+--- 失败 / 漏检清单 ---
+无

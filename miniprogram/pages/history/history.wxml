@@ -17,6 +17,51 @@
           <text>第 {{item.turnCount}} 轮</text>
         </view>
         <view class="sessionTime">{{item.activeLabel}}</view>
+
+        <!-- 就地查看：不跳到对话页也能看到每轮问答与当时的证据 -->
+        <text class="sessionExpand" catchtap="toggleSessionDetail" data-index="{{index}}">
+          {{item.expanded ? '收起对话与来源' : '查看对话与来源'}}
+        </text>
+
+        <view class="sessionDetail" wx:if="{{item.expanded}}">
+          <view class="empty" wx:if="{{item.detailLoading}}">正在加载对话…</view>
+          <view class="empty" wx:if="{{item.detailError}}">{{item.detailError}}</view>
+          <view class="empty" wx:if="{{!item.detailLoading && !item.detailError && !item.messages.length}}">
+            该会话还没有问答记录
+          </view>
+
+          <block wx:for="{{item.messages}}" wx:key="key" wx:for-item="msg" wx:for-index="mi">
+            <view class="detailItem {{msg.isUser ? 'detailAsk' : 'detailAnswer'}}">
+              <view class="detailRole">{{msg.isUser ? '问' : '答'}}</view>
+              <view class="detailBody">
+                <view class="detailText">{{msg.content}}</view>
+                <view class="detailRewrite" wx:if="{{msg.rewriteApplied}}">
+                  已结合上下文理解为：{{msg.resolvedQuestion}}
+                </view>
+
+                <block wx:if="{{!msg.isUser}}">
+                  <view class="detailEvidenceToggle" wx:if="{{msg.evidence.length}}"
+                        catchtap="toggleDetailEvidence" data-si="{{index}}" data-mi="{{mi}}">
+                    {{msg.showEvidence ? '收起来源' : '查看来源（' + msg.evidence.length + '）'}}
+                  </view>
+                  <view class="detailEvidenceEmpty" wx:if="{{!msg.evidence.length && msg.content}}">
+                    未检索到图谱依据
+                  </view>
+                  <view class="detailEvidence" wx:if="{{msg.showEvidence}}">
+                    <view class="detailEvidenceItem" wx:for="{{msg.evidence}}" wx:for-item="ev"
+                          wx:for-index="ei" wx:key="evidenceId">
+                      <view class="detailEvidenceHead">
+                        <text class="detailTag">{{ev.sourceType}}</text>
+                      </view>
+                      <view class="detailEvidenceText">{{ev.content}}</view>
+                      <view class="detailEvidenceSource" wx:if="{{ev.sourceId}}">来源：{{ev.sourceId}}</view>
+                    </view>
+                  </view>
+                </block>
+              </view>
+            </view>
+          </block>
+        </view>
       </view>
       <view class="empty" wx:if="{{sessionLoading}}">正在加载会话…</view>
       <view class="empty" wx:if="{{!sessionLoading && !sessions.length}}">还没有会话，去「对话」页提问会自动创建</view>

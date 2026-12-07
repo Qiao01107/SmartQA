@@ -39,6 +39,9 @@ Page({
         sending: false,
         notice: '',
         noticeType: '',
+        // 失败后保留的问题原文：仅在存在时显示「重发」，避免把成功后的提示也做成可点。
+        failedQuestion: '',
+        failedIsVoice: false,
 
         // 输入
         nowInput: 1,        // 1 键盘 2 语音 3 语音识别结果确认
@@ -392,7 +395,14 @@ Page({
             return;
         }
 
-        this.setData({ sending: true, notice: '', noticeType: '', inputVal: '' });
+        this.setData({
+            sending: true,
+            notice: '',
+            noticeType: '',
+            failedQuestion: '',
+            failedIsVoice: false,
+            inputVal: ''
+        });
         this.appendPending(question);
 
         this.ensureSession(function (session) {
@@ -401,6 +411,8 @@ Page({
                     sending: false,
                     notice: '会话创建失败，本轮问题未提交',
                     noticeType: 'error',
+                    failedQuestion: question,
+                    failedIsVoice: !!isVoice,
                     inputVal: isVoice ? '' : question
                 });
                 that.loadMessages(that.data.session ? that.data.session.sessionId : '');
@@ -411,6 +423,8 @@ Page({
                     sending: false,
                     notice: '该会话已关闭，请新建会话后再提问',
                     noticeType: 'error',
+                    failedQuestion: question,
+                    failedIsVoice: !!isVoice,
                     inputVal: isVoice ? '' : question
                 });
                 that.loadMessages(session.sessionId);
@@ -428,6 +442,8 @@ Page({
                         sending: false,
                         notice: qa.isAuthExpired(err) ? '' : '网络异常，本轮问题未提交成功，可重新发送',
                         noticeType: qa.isAuthExpired(err) ? '' : 'error',
+                        failedQuestion: qa.isAuthExpired(err) ? '' : question,
+                        failedIsVoice: !!isVoice,
                         inputVal: isVoice ? '' : question
                     });
                     that.loadMessages(session.sessionId);
@@ -439,6 +455,8 @@ Page({
                         sending: false,
                         notice: body.message || '本轮问答未完成',
                         noticeType: 'error',
+                        failedQuestion: question,
+                        failedIsVoice: !!isVoice,
                         inputVal: isVoice ? '' : question
                     });
                     that.loadMessages(session.sessionId);
@@ -459,6 +477,27 @@ Page({
                 }
             });
         });
+    },
+
+    /**
+     * 失败提示旁的一键重发。
+     *
+     * 直接复用 submit：requestId 在 submit 内部重新生成，重发不会和上一次失败的请求共用幂等键；
+     * 只有本地存在失败问题原文时才会显示入口，成功回答后该标记已被清空。
+     */
+    retryLast: function () {
+        var question = this.data.failedQuestion;
+        if (!question) {
+            return;
+        }
+        var isVoice = this.data.failedIsVoice;
+        this.setData({
+            failedQuestion: '',
+            failedIsVoice: false,
+            notice: '',
+            noticeType: ''
+        });
+        this.submit(question, isVoice);
     },
 
     /** 没有会话时自动创建一个，并把 sessionId 记到当前页状态里。 */

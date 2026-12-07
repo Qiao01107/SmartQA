@@ -86,6 +86,21 @@ page {
   font-size: 24rpx;
   line-height: 1.5;
   flex-shrink: 0;
+  display: flex;
+  align-items: flex-start;
+}
+
+.qa-notice-text {
+  flex: 1;
+}
+
+/* 一键重发：只在失败且存在原问题时出现，与提示文案同一行右对齐 */
+.qa-retry {
+  margin-left: 2vw;
+  flex-shrink: 0;
+  font-size: 24rpx;
+  color: #1296db;
+  text-decoration: underline;
 }
 
 .qa-notice.warn {
