@@ -65,6 +65,13 @@ page{
   color: rgb(73, 73, 73);
 }
 
+/* 旧版历史没有保存回答时的说明文字 */
+.answer.legacyTip text{
+  color: #8a94a6;
+  font-size: 16px;
+  line-height: 26px;
+}
+
 .questionBox{
   margin-top: 15px;
   background: #ffffff;

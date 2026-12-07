@@ -8,7 +8,6 @@
     "pages/user/user",
     "pages/history/history",
     "pages/simplequestion/simplequestion",
-    "pages/chat/chat",
     "pages/collection/collection",
     "pages/changepw/changepw",
     "pages/feedback/feedback"

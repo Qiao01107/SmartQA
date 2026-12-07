@@ -26,12 +26,8 @@ Page({
       url: '../history/history',
     })
   },
-  // 多轮会话问答（M8）：独立页面，复用统一请求封装与 JWT，不影响原有的单轮首页。
-  openChat: function () {
-    wx.navigateTo({
-      url: '../chat/chat',
-    })
-  },
+  // 说明：原「多轮智能问答」独立入口已取消。
+  // 智能问答能力并入 tabBar「对话」页（pages/home），本页不再跳转到独立聊天页。
   openPage2: function () {
     wx.navigateTo({
       url: '../collection/collection',

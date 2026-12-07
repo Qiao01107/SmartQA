@@ -33,14 +33,14 @@
     </view>
 
     <block wx:for="{{messages}}" wx:key="messageId" wx:for-item="item" wx:for-index="index">
-      <view id="msg-{{item.messageId || index}}" class="row {{item.isUser ? 'right' : 'left'}}">
+      <view id="msg-{{index}}" class="row {{item.isUser ? 'right' : 'left'}}">
         <view class="bubble {{item.isUser ? 'user' : 'assistant'}}">
           <block wx:if="{{item.isUser}}">
-            <view class="text">{{item.originalQuestion}}</view>
+            <view class="text">{{item.content}}</view>
             <view class="rewrite" wx:if="{{item.rewriteApplied}}">已结合上下文理解为：{{item.resolvedQuestion}}</view>
           </block>
           <block wx:else>
-            <view class="text">{{item.answer || '（无正文）'}}</view>
+            <view class="text">{{item.content || '（无正文）'}}</view>
             <view class="status" wx:if="{{item.statusText}}">{{item.statusText}}</view>
 
             <view class="evidence-toggle" wx:if="{{item.evidence.length}}" bindtap="toggleEvidence" data-index="{{index}}">

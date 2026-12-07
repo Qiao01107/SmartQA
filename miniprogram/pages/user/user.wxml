@@ -15,13 +15,6 @@
   
 
   <view class="process" >
-    <view class="item"  hover-class="search-hover" bindtap="openChat" >
-      <view class="icon">
-        <image src="../../icons/beebot.png" />
-      </view>
-      <view class="box">多轮智能问答</view>
-    </view>
-
     <view class="item"  hover-class="search-hover" bindtap="openPage" >
       <view class="icon">
         <image src="../../icons/history.png" />
