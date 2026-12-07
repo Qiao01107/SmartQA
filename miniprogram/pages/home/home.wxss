@@ -8,13 +8,10 @@ page {
 
 /* 整页改为纵向弹性布局：会话栏 + 消息区 + 输入栏，输入栏不再遮挡消息。 */
 .qa-page {
-  /* 用固定定位锁定视口：带 tabBar 时 100vh 会把页面撑高，整页可滚动，
-     顶部会话栏与提示条会被滚到屏幕外。 */
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
+  /* 满屏布局用百分比而不是 100vh / fixed：小程序的 vh 与 fixed 视口都把原生 tabBar
+     算在内，会多出一个 tabBar 的高度，导致顶部被滚走、最后一条消息被 tabBar 遮住。
+     依赖 app.wxss 里的 page { height: 100% }。 */
+  height: 100%;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;

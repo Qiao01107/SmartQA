@@ -400,7 +400,18 @@ Page({
         if (!length) {
             return;
         }
-        this.setData({ toView: 'msg-' + (length - 1) });
+        var that = this;
+        var target = 'msg-' + (length - 1);
+        if (this.data.toView === target) {
+            // 同一个 id 再次赋值不会触发滚动；而失败气泡会把最后一条撑高，
+            // 这里先清空再设，保证内容变高后仍然贴底。
+            this.setData({ toView: '' });
+            wx.nextTick(function () {
+                that.setData({ toView: target });
+            });
+            return;
+        }
+        this.setData({ toView: target });
     },
 
     /* ==================== 统一提问 ==================== */
