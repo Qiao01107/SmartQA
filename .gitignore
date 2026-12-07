@@ -69,3 +69,5 @@ import-data/
 
 # ---------- 数据库备份（含业务数据，禁止入库）----------
 database/backup/
+# 本地迁移前的 mysqldump 快照（含真实账号数据，禁止入库）
+.local-backup/

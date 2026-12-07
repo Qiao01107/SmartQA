@@ -77,6 +77,11 @@
                 bindtap="toggleEvidence" data-index="{{index}}">
             {{item.showEvidence ? '收起来源' : '查看来源（' + item.evidence.length + '）'}}
           </view>
+          <!-- 空态：后端明确给出结论但没有返回任何证据时，显式说明「没有依据」，
+               避免用户把「没有来源」误读成「答案有依据但没展示」 -->
+          <view class="qa-evidence-empty" wx:if="{{!item.pending && item.content && !item.evidence.length}}">
+            未检索到图谱依据
+          </view>
           <view class="qa-evidence" wx:if="{{item.showEvidence}}">
             <view class="qa-evidence-item" wx:for="{{item.evidence}}" wx:for-item="ev" wx:key="evidenceId">
               <view class="qa-evidence-head">

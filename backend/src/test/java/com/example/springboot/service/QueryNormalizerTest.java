@@ -97,4 +97,31 @@ class QueryNormalizerTest {
     assertThat(normalizer.candidatePhrases(normalizer.terms(tokens)))
         .hasSizeLessThanOrEqualTo(QueryNormalizer.MAX_TERMS);
   }
+
+  @Test
+  @DisplayName("说法召回：问位短语补出真实关系类型「所属」")
+  void relationHintsRecoverAffiliationFromPhrase() {
+    // 「在」是单字停用词，词级同义词表看不到它，只能按整句短语补。
+    assertThat(normalizer.relationHints("他在哪个学院")).containsExactly("所属");
+    assertThat(normalizer.relationHints("他在什么学院")).containsExactly("所属");
+    assertThat(normalizer.relationHints("张三在哪")).containsExactly("所属");
+    // 全角问号、多余空白都不影响识别。
+    assertThat(normalizer.relationHints(" 他在哪个学院？ ")).containsExactly("所属");
+  }
+
+  @Test
+  @DisplayName("说法召回：不为没有关系含义的问题补关系，避免误召回")
+  void relationHintsStayEmptyWithoutPhrase() {
+    assertThat(normalizer.relationHints("张三的职称是什么")).isEmpty();
+    assertThat(normalizer.relationHints("计算机由什么组成")).isEmpty();
+    assertThat(normalizer.relationHints(null)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("说法召回不影响词级归一化输出：terms 里不出现补出的关系词")
+  void relationHintsDoNotLeakIntoTerms() {
+    List<String> terms = normalizer.terms(new String[] {"他", "在", "哪个", "学院"});
+    assertThat(terms).doesNotContain("所属");
+    assertThat(normalizer.relationHints("他在哪个学院")).containsExactly("所属");
+  }
 }

@@ -115,7 +115,9 @@ public class RetrievalService {
     retrieveTemplate(terms, collected, result);
 
     // 4) 图谱一跳关系
-    retrieveGraph(question, terms, collected, result);
+    //    只给图谱补「问位说法 → 关系类型」（例如 他在哪个学院 → 所属），
+    //    模板加权打分仍用未追加的 terms，避免改变既有召回率口径。
+    retrieveGraph(question, withRelationHints(terms, question), collected, result);
 
     // 5) 去重、排序、限量后回填
     List<Evidence> finalEvidence = dedupAndLimit(collected);
@@ -250,6 +252,27 @@ public class RetrievalService {
       log.warn("[检索] 模板查询失败：{}", e.getClass().getSimpleName());
       result.getSources().add(RetrievalSource.failed(SOURCE_TEMPLATE, "问题模板查询失败"));
     }
+  }
+
+  /**
+   * 给图谱检索补出整句层面的关系提示词（M1 说法召回）。
+   *
+   * <p>「他在哪个学院」这类问法里没有出现关系类型「所属」，「在」又被归一化当停用词丢弃，
+   * 结果实体命中却匹配不到关系，被证据闸门判成证据不足。这里按问位短语补出关系类型，
+   * 只影响图谱检索的词表，不改动 {@code terms} 本身（FAQ / 模板打分口径不变）。
+   *
+   * @param terms    归一化分词
+   * @param question 原始问题
+   * @return 追加提示词后的词表；没有提示时原样返回
+   */
+  private List<String> withRelationHints(List<String> terms, String question) {
+    List<String> hints = queryNormalizer.relationHints(question);
+    if (hints.isEmpty()) {
+      return terms;
+    }
+    Set<String> merged = new LinkedHashSet<>(terms);
+    merged.addAll(hints);
+    return new ArrayList<>(merged);
   }
 
   private void retrieveGraph(String question, List<String> terms, List<Evidence> collected,

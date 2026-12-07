@@ -72,6 +72,30 @@ public class QueryNormalizer {
       Map.entry("含有", "组成"));
 
   /**
+   * 问法短语 → 关系类型（<b>只用于图谱关系召回</b>）。
+   *
+   * <p>为什么需要它：{@link #DOMAIN_SYNONYMS} 是<b>词级</b>映射，而「他在哪个学院」里的
+   * 「在」是单字，已被 {@link #canonical} 当停用词丢弃，词级映射永远看不到它，
+   * 于是问题命中实体「张三」却匹配不到关系类型「所属」，最终被证据闸门判为证据不足。
+   *
+   * <p>三条硬约束：
+   * <ol>
+   *   <li>每条都必须指向<b>真实存在的关系类型</b>，不允许凭空造关系；</li>
+   *   <li>只承认「在 + 疑问词」这种明确的问位说法，不把孤立的「在」当地址关系
+   *       （否则「图书馆在哪」会被错误地当成「所属」查询，虽然图谱里查不到，
+   *       但语义先错了）；</li>
+   *   <li><b>只在</b> {@link RetrievalService} 调用图谱检索时追加，不进入
+   *       {@link #terms} 的输出，因此不会改变 FAQ / 模板的加权打分与既有召回率。</li>
+   * </ol>
+   */
+  private static final Map<String, String> RELATION_PHRASE_HINTS = Map.ofEntries(
+      // 真实关系类型：所属（张三-[所属]->计算机学院）
+      Map.entry("在哪个", "所属"),
+      Map.entry("在什么", "所属"),
+      Map.entry("在哪", "所属"));
+
+
+  /**
    * 归一化后仍保留的单字词。
    *
    * <p>其余单字（的/是/有/由/在/和/了/吗/呢/啥…）一律丢弃：它们不承载检索语义，
@@ -147,6 +171,30 @@ public class QueryNormalizer {
     }
     String mapped = DOMAIN_SYNONYMS.get(normalized);
     return mapped == null ? normalized : mapped;
+  }
+
+  /**
+   * 从整句里识别「只表达问位、不带关系词」的说法，补出对应的关系类型。
+   *
+   * <p>例如「他在哪个学院」→ {@code ["所属"]}：单字「在」在分词归一化时已被丢弃，
+   * 词级同义词表无法覆盖，只能按整句短语补。<b>调用方必须只把它用于图谱关系召回</b>，
+   * 不要混进 {@link #terms} 的结果，否则会改变 FAQ / 模板的打分口径。
+   *
+   * @param question 原始问题，可为 null
+   * @return 补出的关系类型（去重保序）；没有命中返回空列表，永不为 null
+   */
+  public List<String> relationHints(String question) {
+    Set<String> hints = new LinkedHashSet<>();
+    String normalized = normalize(question);
+    if (normalized.isEmpty()) {
+      return new ArrayList<>();
+    }
+    for (Map.Entry<String, String> entry : RELATION_PHRASE_HINTS.entrySet()) {
+      if (normalized.contains(entry.getKey())) {
+        hints.add(entry.getValue());
+      }
+    }
+    return new ArrayList<>(hints);
   }
 
   /**

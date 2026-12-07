@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.example.springboot.dao.WeChatReplyMapper;
@@ -21,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.neo4j.driver.exceptions.ServiceUnavailableException;
@@ -191,6 +194,26 @@ class RetrievalServiceTest {
     assertThat(evidence.getSourceId()).contains("bid:1").contains("rel:4:abc:0");
     // 图谱没有召回分数，必须留空，不能伪造成正确率。
     assertThat(evidence.getScore()).isNull();
+  }
+
+  @Test
+  @DisplayName("说法召回：图谱检索收到补出的关系词「所属」，模板打分口径不受影响")
+  @SuppressWarnings("unchecked")
+  void relationHintIsPassedToGraphOnly() {
+    // 「在」被归一化当停用词丢弃，靠整句问位短语补出「所属」。
+    terms("张三", "学院");
+    String followUp = "张三在哪个学院";
+    when(graphEvidenceService.retrieve(anyList(), anyString())).thenReturn(
+        List.of(graphEvidence("bid:1|rel:6:def:0|bid:3", "张三的所属是计算机学院")));
+
+    RetrievalResult result = retrievalService.retrieve(followUp);
+
+    ArgumentCaptor<List<String>> graphTerms = ArgumentCaptor.forClass(List.class);
+    verify(graphEvidenceService).retrieve(graphTerms.capture(), eq(followUp));
+    assertThat(graphTerms.getValue()).contains("张三", "学院", "所属");
+
+    assertThat(result.hasDirectAnswer()).isTrue();
+    assertThat(result.getDirectAnswer()).isEqualTo("张三的所属是计算机学院");
   }
 
   @Test

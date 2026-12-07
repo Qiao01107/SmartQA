@@ -178,6 +178,14 @@ page {
   color: #1296db;
 }
 
+/* 无证据空态：比状态文案更弱，只做提示，不抢答案的视觉权重 */
+.qa-evidence-empty {
+  margin-top: 1vw;
+  font-size: 22rpx;
+  color: #a3aab8;
+  line-height: 1.5;
+}
+
 .qa-evidence {
   margin-top: 1.5vw;
   padding-top: 1.5vw;
