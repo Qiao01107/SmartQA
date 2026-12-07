@@ -26,6 +26,12 @@ Page({
       url: '../history/history',
     })
   },
+  // 多轮会话问答（M8）：独立页面，复用统一请求封装与 JWT，不影响原有的单轮首页。
+  openChat: function () {
+    wx.navigateTo({
+      url: '../chat/chat',
+    })
+  },
   openPage2: function () {
     wx.navigateTo({
       url: '../collection/collection',

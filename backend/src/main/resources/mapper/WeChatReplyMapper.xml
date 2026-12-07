@@ -15,6 +15,57 @@
         SELECT * FROM search_time;
     </select>
 
+    <!-- ============================================================
+         第二阶段新增：统一问答检索专用查询
+         与 java 侧 WeChatReplyMapper 的新增方法一一对应。
+         旧查询保持原样，新查询一律带 questionStatus 过滤、答案非空过滤与 LIMIT。
+         ============================================================ -->
+
+    <select id="findActiveQuestionByExact" resultType="com.example.springboot.entity.Question">
+        SELECT id, question, answer, questionStatus
+        FROM question
+        WHERE question = #{question}
+          AND questionStatus = '1'
+          AND answer IS NOT NULL
+          AND TRIM(answer) &lt;&gt; ''
+        ORDER BY id
+        LIMIT 1
+    </select>
+
+    <select id="findActiveQuestionById" resultType="com.example.springboot.entity.Question">
+        SELECT id, question, answer, questionStatus
+        FROM question
+        WHERE id = #{id}
+          AND questionStatus = '1'
+          AND answer IS NOT NULL
+          AND TRIM(answer) &lt;&gt; ''
+        LIMIT 1
+    </select>
+
+    <!-- M1：归一化精确匹配的候选集。归一化在 Java 侧完成，这里只做有效性过滤与限流。 -->
+    <select id="findActiveQuestions" resultType="com.example.springboot.entity.Question">
+        SELECT id, question, answer, questionStatus
+        FROM question
+        WHERE questionStatus = '1'
+          AND answer IS NOT NULL
+          AND TRIM(answer) &lt;&gt; ''
+        ORDER BY id
+        LIMIT #{limit}
+    </select>
+
+    <select id="findActiveTemplates" resultType="com.example.springboot.entity.QuestionTemplate">
+        SELECT t.id AS id,
+               t.questionTemplate AS questionTemplate,
+               t.preciseQuestion AS preciseQuestion
+        FROM question_template t
+        INNER JOIN question q ON q.id = t.id
+        WHERE q.questionStatus = '1'
+          AND q.answer IS NOT NULL
+          AND TRIM(q.answer) &lt;&gt; ''
+          AND t.questionTemplate IS NOT NULL
+          AND TRIM(t.questionTemplate) &lt;&gt; ''
+        ORDER BY t.id
+        LIMIT #{limit}
+    </select>
+
 </mapper>
-
-

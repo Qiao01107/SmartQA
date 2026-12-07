@@ -35,6 +35,48 @@ smartqa:
     max-size-bytes: ${SMARTQA_IMPORT_MAX_BYTES:5242880}
 
 # ============================================================
+# 模型适配层（第三阶段 + 最终阶段：阿里云真实适配器）
+# ------------------------------------------------------------
+# 默认什么都不接：enabled=false + adapter=disabled。
+# 关闭时系统仍可用本地知识库正常回答：
+#   - 有完整标准答案 → DIRECT（不调用模型）；
+#   - 有充分证据但需要生成 → 明确返回 LLM_DISABLED；
+#   - 证据不足 → INSUFFICIENT。
+# adapter 取值：disabled / mock / aliyun
+#   - mock    → MockModelClient，结果恒为 modelMode=MOCK，不代表真实大模型输出；
+#   - aliyun  → 阿里云百炼真实适配器，结果恒为 modelMode=REAL；
+#               必须同时提供 BASE_URL + MODEL + API_KEY，缺任一项会 fail-closed 到 disabled，
+#               不会发起真实请求，也不会悄悄退回 Mock。
+# 协议是配置项而不是硬编码：llm.protocol 目前只实现 openai-compatible（百炼兼容模式），
+# 未确认的原生协议（dashscope-native）只登记取值，选了会被拒绝装配。
+#   LLM_ENABLED       是否启用模型生成，默认 false
+#   LLM_ADAPTER       disabled | mock | aliyun
+#   LLM_PROTOCOL      真实适配器协议，默认 openai-compatible
+#   LLM_BASE_URL      真实适配器服务地址（例如占位 https://<your-endpoint>/compatible-mode/v1）
+#   LLM_MODEL         模型名称（部署环境注入，代码中不写死）
+#   LLM_API_KEY       凭据，只能通过环境变量注入；禁止落库、禁止回显、禁止进日志
+# ============================================================
+# 多轮上下文（送给模型的历史对话）预算。缺省值与 ConversationContextProperties 一致；
+# 0 表示关闭历史（退化为单轮）。生产环境可按 token 预算收紧。
+qa:
+  context:
+    max-turns: ${QA_CONTEXT_MAX_TURNS:3}
+    max-chars: ${QA_CONTEXT_MAX_CHARS:800}
+    max-message-chars: ${QA_CONTEXT_MAX_MESSAGE_CHARS:240}
+
+llm:
+  enabled: ${LLM_ENABLED:false}
+  adapter: ${LLM_ADAPTER:disabled}
+  protocol: ${LLM_PROTOCOL:openai-compatible}
+  base-url: ${LLM_BASE_URL:}
+  model: ${LLM_MODEL:}
+  api-key: ${LLM_API_KEY:}
+  connect-timeout-ms: ${LLM_CONNECT_TIMEOUT_MS:3000}
+  read-timeout-ms: ${LLM_READ_TIMEOUT_MS:15000}
+  call-budget-ms: ${LLM_CALL_BUDGET_MS:20000}
+  max-retries: ${LLM_MAX_RETRIES:1}
+
+# ============================================================
 # 认证与鉴权配置说明（值全部来自环境变量，仓库内不出现真实密钥）
 # ------------------------------------------------------------
 # JWT_SECRET            HS256 签名密钥，至少 32 字节。未配置时进程生成一次性随机密钥并告警，

@@ -51,8 +51,10 @@
     </div>
 </template>
 <script>
-import GraphView from '../common/GraphView.vue';
+import { defineAsyncComponent } from 'vue';
 import { loadGraph, filterGraph } from '../../utils/graphData';
+// 图谱组件依赖 vis-network（约 600KB），改为异步加载，进入本页时才下载。
+const GraphView = defineAsyncComponent(() => import('../common/GraphView.vue'));
 
 export default {
     name: 'Neo4j',

@@ -21,7 +21,7 @@
 
 | 方法 | 路径 | 模块 | 匿名 | 允许角色 | 私有数据 | 需管理员 | 前端调用 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| POST | `/web_login` | 管理端登录 | ✅ | 任意 | — | — | `web: Login.vue` | 成功签发 JWT；失败 401（明确 JSON） |
+| POST | `/web_login` | 管理端登录 | ✅ | 任意 | — | — | `web: Login.vue` | 校验账号+密码（BCrypt）；登录页 `type` 仅作「以哪种身份登录」的声明，密码通过后与库中 `adminType` 比对，不一致返回 401 `ROLE_MISMATCH` 并提示切换身份；**角色始终取自库中 `adminType`，前端声明不能决定权限** |
 | POST | `/wechat_login` | 小程序登录 | ✅ | 任意 | — | — | `mp: pages/login` | 成功签发 JWT；禁用账号 403 |
 | POST | `/wechat_register` | 小程序注册 | ✅ | 任意 | — | — | `mp: pages/enroll` | 手机号重复返回 `success:false` |
 | POST | `/forget_password` | 找回密码 | ✅ | 任意 | ✅ | — | `web: ForgetPassword.vue` | 验证码**只在服务端保存**；短信未配置时 fail-closed |

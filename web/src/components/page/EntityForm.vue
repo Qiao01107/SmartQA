@@ -104,8 +104,11 @@
     </div>
 </template>
 <script>
-import GraphView from '../common/GraphView.vue';
+import { defineAsyncComponent } from 'vue';
 import { loadGraph, entityNeighborhood } from '../../utils/graphData';
+// 图谱组件依赖 vis-network（约 600KB），改为异步加载：只在真正打开图谱时下载，
+// 避免首页/列表页为它付出首屏体积。
+const GraphView = defineAsyncComponent(() => import('../common/GraphView.vue'));
 import store from '../../store';
 export default {
     name: 'EntityForm',

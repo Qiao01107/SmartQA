@@ -59,6 +59,20 @@
             <scope>test</scope>
         </dependency>
 
+        <!--
+          Neo4j 官方测试夹具（仅 test 范围）：提供一个可嵌入、可复现的真实 Neo4j 实例，
+          用于在没有 Docker / 独立 Neo4j 服务时执行真实 Cypher 集成测试。
+          它启动的是真实图数据库引擎（真实事务、真实 Cypher 执行、真实 Bolt 连接），
+          不是 Mock；因此「真实 Neo4j 测试」的结论仍然成立，只是实例生命周期由测试自己管理。
+          生产运行时不会引入该依赖。
+        -->
+        <dependency>
+            <groupId>org.neo4j.test</groupId>
+            <artifactId>neo4j-harness</artifactId>
+            <version>5.26.0</version>
+            <scope>test</scope>
+        </dependency>
+
         <dependency>
             <groupId>com.hankcs</groupId>
             <artifactId>hanlp</artifactId>

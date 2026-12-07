@@ -1,0 +1,71 @@
+<!--pages/chat/chat.wxml-->
+<view class="chat">
+  <!-- 会话切换与操作 -->
+  <view class="toolbar">
+    <picker class="picker" mode="selector" range="{{sessionTitles}}" value="{{currentIndex}}" bindchange="switchSession">
+      <view class="picker-text">
+        {{session ? (session.title || '未命名会话') : '加载中…'}}
+        <text class="arrow">▾</text>
+      </view>
+    </picker>
+    <view class="actions">
+      <text class="action" bindtap="createSession">新建</text>
+      <text class="action" bindtap="resetContext">重置上下文</text>
+      <text class="action danger" bindtap="closeSession">关闭</text>
+    </view>
+  </view>
+
+  <view class="meta" wx:if="{{session}}">
+    <text>轮数 {{session.turnCount}}</text>
+    <text class="dot">·</text>
+    <text>上下文代次 {{session.contextEpoch}}</text>
+    <text class="dot">·</text>
+    <text>{{session.status === 'CLOSED' ? '已关闭' : '进行中'}}</text>
+  </view>
+
+  <view class="notice {{noticeType}}" wx:if="{{notice}}">{{notice}}</view>
+
+  <!-- 消息列表 -->
+  <scroll-view class="messages" scroll-y="true" scroll-into-view="{{scrollTarget}}" scroll-with-animation="true">
+    <view wx:if="{{loading}}" class="empty">正在加载会话…</view>
+    <view wx:elif="{{!messages.length}}" class="empty">
+      开始提问吧，例如「张三的职称是什么」，然后再问「他属于哪个学院」
+    </view>
+
+    <block wx:for="{{messages}}" wx:key="messageId" wx:for-item="item" wx:for-index="index">
+      <view id="msg-{{item.messageId || index}}" class="row {{item.isUser ? 'right' : 'left'}}">
+        <view class="bubble {{item.isUser ? 'user' : 'assistant'}}">
+          <block wx:if="{{item.isUser}}">
+            <view class="text">{{item.originalQuestion}}</view>
+            <view class="rewrite" wx:if="{{item.rewriteApplied}}">已结合上下文理解为：{{item.resolvedQuestion}}</view>
+          </block>
+          <block wx:else>
+            <view class="text">{{item.answer || '（无正文）'}}</view>
+            <view class="status" wx:if="{{item.statusText}}">{{item.statusText}}</view>
+
+            <view class="evidence-toggle" wx:if="{{item.evidence.length}}" bindtap="toggleEvidence" data-index="{{index}}">
+              {{item.showEvidence ? '收起来源' : '查看来源（' + item.evidence.length + '）'}}
+            </view>
+            <view class="evidence" wx:if="{{item.showEvidence}}">
+              <view class="evidence-item" wx:for="{{item.evidence}}" wx:for-item="ev" wx:key="evidenceId">
+                <view class="evidence-head">
+                  <text class="tag">{{ev.sourceType}}</text>
+                  <text class="evidence-id">{{ev.evidenceId}}</text>
+                </view>
+                <view class="evidence-content">{{ev.content}}</view>
+                <view class="evidence-source" wx:if="{{ev.sourceId}}">来源：{{ev.sourceId}}</view>
+              </view>
+            </view>
+          </block>
+        </view>
+      </view>
+    </block>
+  </scroll-view>
+
+  <!-- 输入区 -->
+  <view class="composer">
+    <input class="input" value="{{input}}" placeholder="输入问题，回车或点发送" confirm-type="send"
+           bindinput="onInput" bindconfirm="send" disabled="{{sending}}" />
+    <button class="send" size="mini" bindtap="send" loading="{{sending}}" disabled="{{sending}}">发送</button>
+  </view>
+</view>

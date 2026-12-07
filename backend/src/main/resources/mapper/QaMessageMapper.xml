@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.springboot.dao.QaMessageMapper">
+
+    <resultMap id="QaMessageMap" type="com.example.springboot.entity.QaMessage">
+        <id property="messageId" column="messageId"/>
+        <result property="sessionId" column="sessionId"/>
+        <result property="ownerId" column="ownerId"/>
+        <result property="role" column="role"/>
+        <result property="turnIndex" column="turnIndex"/>
+        <result property="contextEpoch" column="contextEpoch"/>
+        <result property="requestId" column="requestId"/>
+        <result property="originalQuestion" column="originalQuestion"/>
+        <result property="resolvedQuestion" column="resolvedQuestion"/>
+        <result property="rewriteApplied" column="rewriteApplied"/>
+        <result property="rewriteReason" column="rewriteReason"/>
+        <result property="answer" column="answer"/>
+        <result property="answerMode" column="answerMode"/>
+        <result property="resultType" column="resultType"/>
+        <result property="status" column="status"/>
+        <result property="errorCode" column="errorCode"/>
+        <result property="modelMode" column="modelMode"/>
+        <result property="answerSourceType" column="answerSourceType"/>
+        <result property="degraded" column="degraded"/>
+        <result property="latencyMs" column="latencyMs"/>
+        <result property="createdAt" column="createdAt"/>
+    </resultMap>
+
+    <sql id="columns">
+        message_id AS messageId, session_id AS sessionId, owner_id AS ownerId, role,
+        turn_index AS turnIndex, context_epoch AS contextEpoch, request_id AS requestId,
+        original_question AS originalQuestion, resolved_question AS resolvedQuestion,
+        rewrite_applied AS rewriteApplied, rewrite_reason AS rewriteReason, answer,
+        answer_mode AS answerMode, result_type AS resultType, status, error_code AS errorCode,
+        model_mode AS modelMode, answer_source_type AS answerSourceType, degraded,
+        latency_ms AS latencyMs, created_at AS createdAt
+    </sql>
+
+    <!-- useGeneratedKeys 回填 message_id，供 answer_evidence 绑定。 -->
+    <insert id="insert" useGeneratedKeys="true" keyProperty="messageId" keyColumn="message_id">
+        INSERT INTO qa_message(session_id, owner_id, role, turn_index, context_epoch, request_id,
+                               original_question, resolved_question, rewrite_applied, rewrite_reason,
+                               answer, answer_mode, result_type, status, error_code, model_mode,
+                               answer_source_type, degraded, latency_ms, created_at)
+        VALUES (#{sessionId}, #{ownerId}, #{role}, #{turnIndex}, #{contextEpoch}, #{requestId},
+                #{originalQuestion}, #{resolvedQuestion}, #{rewriteApplied}, #{rewriteReason},
+                #{answer}, #{answerMode}, #{resultType}, #{status}, #{errorCode}, #{modelMode},
+                #{answerSourceType}, #{degraded}, #{latencyMs}, #{createdAt})
+    </insert>
+
+    <select id="findAssistantByRequest" resultMap="QaMessageMap">
+        SELECT <include refid="columns"/>
+        FROM qa_message
+        WHERE session_id = #{sessionId} AND request_id = #{requestId} AND role = 'ASSISTANT'
+        LIMIT 1
+    </select>
+
+    <select id="findUserByRequest" resultMap="QaMessageMap">
+        SELECT <include refid="columns"/>
+        FROM qa_message
+        WHERE session_id = #{sessionId} AND request_id = #{requestId} AND role = 'USER'
+        LIMIT 1
+    </select>
+
+    <select id="findRecent" resultMap="QaMessageMap">
+        SELECT <include refid="columns"/>
+        FROM qa_message
+        WHERE session_id = #{sessionId} AND context_epoch = #{contextEpoch}
+        ORDER BY message_id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="findAll" resultMap="QaMessageMap">
+        SELECT <include refid="columns"/>
+        FROM qa_message
+        WHERE session_id = #{sessionId}
+        ORDER BY message_id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="countBySession" resultType="int">
+        SELECT COUNT(*) FROM qa_message WHERE session_id = #{sessionId}
+    </select>
+
+</mapper>

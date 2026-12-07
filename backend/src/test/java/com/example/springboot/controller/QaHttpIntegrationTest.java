@@ -1,0 +1,232 @@
+package com.example.springboot.controller;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.example.springboot.security.AuthPrincipal;
+import com.example.springboot.security.JwtService;
+import com.example.springboot.security.Roles;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+/**
+ * 真实 HTTP 契约测试（M2/M4 联调）：走完整 Spring Security 过滤链与真实 MySQL/Neo4j。
+ *
+ * <p>为什么不用 curl：MockMvc 会经过同一套 JWT 过滤器与授权规则，
+ * 既能验证 401/403，又能自动清理测试产生的会话数据，不依赖手工启动进程。
+ *
+ * <p>覆盖：/qa/ask、/qa/llm/ask、/apart、会话创建/追问/重置/历史/跨用户访问、
+ * 原有接口响应格式不变。
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+class QaHttpIntegrationTest {
+
+  private static final String USER_A = "13700000099";
+  private static final String USER_B = "13800138000";
+
+  @Autowired
+  private MockMvc mockMvc;
+
+  @Autowired
+  private JwtService jwtService;
+
+  @Autowired
+  private JdbcTemplate jdbcTemplate;
+
+  private final List<String> createdSessions = new ArrayList<>();
+
+  @AfterEach
+  void cleanUp() {
+    for (String sessionId : createdSessions) {
+      jdbcTemplate.update("DELETE FROM answer_evidence WHERE message_id IN "
+          + "(SELECT message_id FROM qa_message WHERE session_id = ?)", sessionId);
+      jdbcTemplate.update("DELETE FROM qa_message WHERE session_id = ?", sessionId);
+      jdbcTemplate.update("DELETE FROM qa_session WHERE session_id = ?", sessionId);
+    }
+    createdSessions.clear();
+  }
+
+  private String token(String identity) {
+    return jwtService.issue(
+        jwtService.newPrincipal(identity, Roles.WECHAT_USER, AuthPrincipal.TYPE_WECHAT));
+  }
+
+  private String bearer(String identity) {
+    return "Bearer " + token(identity);
+  }
+
+  @Test
+  @DisplayName("未认证：/qa/ask 返回 401，不进入业务服务")
+  void unauthenticatedIsRejected() throws Exception {
+    mockMvc.perform(post("/qa/ask").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"question\":\"计算机由什么组成\"}"))
+        .andExpect(status().isUnauthorized());
+  }
+
+  @Test
+  @DisplayName("FAQ 直答：/qa/ask 返回 DIRECT，且不带会话字段（保持旧契约）")
+  void directAnswerKeepsLegacyContract() throws Exception {
+    mockMvc.perform(post("/qa/ask").header("Authorization", bearer(USER_A))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"question\":\"计算机由什么组成\",\"requestId\":\"http-1\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("SUCCESS"))
+        .andExpect(jsonPath("$.answerMode").value("DIRECT"))
+        .andExpect(jsonPath("$.resultType").value("DIRECT"))
+        .andExpect(jsonPath("$.answer").value("计算机由硬件系统和软件系统组成"))
+        .andExpect(jsonPath("$.sessionId").doesNotExist())
+        .andExpect(jsonPath("$.evidence[0].sourceId").value("1"));
+  }
+
+  @Test
+  @DisplayName("别名 /qa/llm/ask：行为与 /qa/ask 完全一致（图谱直答）")
+  void aliasBehavesTheSame() throws Exception {
+    mockMvc.perform(post("/qa/llm/ask").header("Authorization", bearer(USER_A))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"question\":\"张三的职称是什么\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("SUCCESS"))
+        .andExpect(jsonPath("$.answerMode").value("DIRECT"))
+        .andExpect(jsonPath("$.answer").value("张三的职称是教授"));
+  }
+
+  @Test
+  @DisplayName("跨用户声明：请求体 userId 与令牌不一致 → 403")
+  void crossUserClaimIsForbidden() throws Exception {
+    mockMvc.perform(post("/qa/ask").header("Authorization", bearer(USER_A))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"question\":\"计算机由什么组成\",\"userId\":\"" + USER_B + "\"}"))
+        .andExpect(status().isForbidden());
+  }
+
+  @Test
+  @DisplayName("多轮会话全链路：创建 → 追问 → 历史 → 重置 → 再追问")
+  void multiTurnSessionFlow() throws Exception {
+    MvcResult created = mockMvc.perform(post("/qa/session")
+            .header("Authorization", bearer(USER_A))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"title\":\"HTTP 联调\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("ACTIVE"))
+        .andReturn();
+    String sessionId = com.jayway.jsonpath.JsonPath.read(
+        created.getResponse().getContentAsString(), "$.sessionId");
+    createdSessions.add(sessionId);
+
+    // 第一轮
+    mockMvc.perform(post("/qa/ask").header("Authorization", bearer(USER_A))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"question\":\"张三的职称是什么\",\"requestId\":\"s-1\",\"sessionId\":\""
+                + sessionId + "\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.sessionId").value(sessionId))
+        .andExpect(jsonPath("$.messageId").isNumber())
+        .andExpect(jsonPath("$.rewriteApplied").value(false));
+
+    // 第二轮：代词消解
+    mockMvc.perform(post("/qa/ask").header("Authorization", bearer(USER_A))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"question\":\"他所属什么学院\",\"requestId\":\"s-2\",\"sessionId\":\""
+                + sessionId + "\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.rewriteApplied").value(true))
+        .andExpect(jsonPath("$.resolvedQuestion").value(org.hamcrest.Matchers.containsString("张三")))
+        .andExpect(jsonPath("$.answer").value("张三的所属是计算机学院"));
+
+    // 历史
+    mockMvc.perform(get("/qa/session/" + sessionId + "/messages")
+            .header("Authorization", bearer(USER_A)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(4))
+        .andExpect(jsonPath("$[2].originalQuestion").value("他所属什么学院"))
+        .andExpect(jsonPath("$[3].evidence").isArray());
+
+    // 重置
+    mockMvc.perform(post("/qa/session/" + sessionId + "/reset")
+            .header("Authorization", bearer(USER_A)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.contextEpoch").value(2));
+
+    // 重置后：不再引用旧上下文
+    mockMvc.perform(post("/qa/ask").header("Authorization", bearer(USER_A))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"question\":\"他是什么职称\",\"requestId\":\"s-3\",\"sessionId\":\""
+                + sessionId + "\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.rewriteApplied").value(false))
+        .andExpect(jsonPath("$.status").value("INSUFFICIENT"));
+
+    // 历史仍可查看（重置不删除）
+    mockMvc.perform(get("/qa/session/" + sessionId + "/messages")
+            .header("Authorization", bearer(USER_A)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(6));
+  }
+
+  @Test
+  @DisplayName("会话归属：他人访问历史 → 403；不存在的会话 → 404")
+  void sessionOwnershipIsEnforced() throws Exception {
+    MvcResult created = mockMvc.perform(post("/qa/session")
+            .header("Authorization", bearer(USER_A)))
+        .andExpect(status().isOk())
+        .andReturn();
+    String sessionId = com.jayway.jsonpath.JsonPath.read(
+        created.getResponse().getContentAsString(), "$.sessionId");
+    createdSessions.add(sessionId);
+
+    mockMvc.perform(get("/qa/session/" + sessionId + "/messages")
+            .header("Authorization", bearer(USER_B)))
+        .andExpect(status().isForbidden());
+
+    mockMvc.perform(get("/qa/session/00000000-0000-0000-0000-000000000000/messages")
+            .header("Authorization", bearer(USER_A)))
+        .andExpect(status().isNotFound());
+  }
+
+  @Test
+  @DisplayName("传统问答 /apart：响应格式不变（text/plain 裸字符串）")
+  void legacyApartContractUnchanged() throws Exception {
+    mockMvc.perform(post("/apart").header("Authorization", bearer(USER_A))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"text\":\"张三的职称是什么\"}"))
+        .andExpect(status().isOk())
+        .andExpect(content().string("张三的职称是教授"));
+  }
+
+  @Test
+  @DisplayName("非法请求：空问题返回 400，且不写入会话")
+  void blankQuestionReturnsBadRequest() throws Exception {
+    MvcResult created = mockMvc.perform(post("/qa/session")
+            .header("Authorization", bearer(USER_A)))
+        .andExpect(status().isOk())
+        .andReturn();
+    String sessionId = com.jayway.jsonpath.JsonPath.read(
+        created.getResponse().getContentAsString(), "$.sessionId");
+    createdSessions.add(sessionId);
+
+    mockMvc.perform(post("/qa/ask").header("Authorization", bearer(USER_A))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"question\":\"   \",\"requestId\":\"blank-http\",\"sessionId\":\""
+                + sessionId + "\"}"))
+        .andExpect(status().isBadRequest());
+
+    Integer count = jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM qa_message WHERE session_id = ?", Integer.class, sessionId);
+    assertThat(count).isZero();
+  }
+}

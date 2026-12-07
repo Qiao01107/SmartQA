@@ -7,15 +7,7 @@ import com.example.springboot.entity.Question;
 import com.example.springboot.entity.QuestionTemplate;
 import com.example.springboot.entity.SearchTime;
 import com.example.springboot.tools.HotQuestion;
-import com.hankcs.hanlp.HanLP;
-import com.hankcs.hanlp.seg.common.Term;
 
-import java.io.BufferedReader;
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -29,53 +21,54 @@ import org.neo4j.driver.Driver;
 import org.neo4j.driver.Record;
 import org.neo4j.driver.Session;
 import org.neo4j.driver.Result;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 @Service
 public class WeChatReplyService {
 
+  private static final Logger log = LoggerFactory.getLogger(WeChatReplyService.class);
+
+  /** 传统问答的唯一兜底文案。它同时是 addSearch 判定「本轮没有答案」的依据，不得随意改字。 */
+  public static final String NO_ANSWER = "抱歉，暂无解答";
+
   private final WeChatReplyMapper weChatReplyMapper;
   private final Driver driver;
-  private final String fuzzyWordsPath;
+  private final TokenizerService tokenizerService;
 
   @Autowired
   public WeChatReplyService(WeChatReplyMapper weChatReplyMapper, Driver driver,
-      @Value("${HANLP_FUZZY_WORDS:hanlp-data/fuzzyWords.txt}") String fuzzyWordsPath) {
+      TokenizerService tokenizerService) {
     this.weChatReplyMapper = weChatReplyMapper;
     this.driver = driver;
-    this.fuzzyWordsPath = fuzzyWordsPath;
+    this.tokenizerService = tokenizerService;
   }
 
   public void addSearch(String question, String answer) {
+    // 空问题写不进 search_time（question 为 NOT NULL），空答案也不该被记成热搜；
+    // 原实现在 answer 为 null 时直接 answer.equals(...) 抛 NPE → 500。
+    if (question == null || question.trim().isEmpty()) {
+      return;
+    }
+    if (answer == null || answer.trim().isEmpty() || NO_ANSWER.equals(answer)) {
+      return;
+    }
     Date date = new Date();
     SimpleDateFormat df = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
     String str = df.format(date);
-    if (!answer.equals("抱歉，暂无解答")) {
-      weChatReplyMapper.addSearch(question, str, answer);
-    }
+    weChatReplyMapper.addSearch(question, str, answer);
   }
 
+  /**
+   * 分词并做同义词替换。
+   *
+   * <p>实现已抽取到 {@link TokenizerService}，这里保留原方法签名并委托调用，
+   * 使旧调用方（{@code similar()}、{@code apart()}）行为完全不变。
+   */
   public String[] getApart(String str) {
-    List<Term> termList;
-    try {
-      // 使用 HanLP 标准分词（portable 版内置词典，不依赖感知机大模型）。
-      termList = HanLP.segment(str);
-    } catch (Throwable e) {
-      // HanLP 词典/模型缺失时给出明确提示，而不是让调用方看到晦涩的初始化错误。
-      throw new IllegalStateException(
-          "HanLP 分词不可用：请检查 backend/src/main/resources/hanlp.properties 的 root "
-              + "以及 hanlp-data 目录是否完整（可用 HANLP_ROOT 覆盖）。", e);
-    }
-    Object[] o = termList.toArray(new Term[0]);
-    String[] array = new String[o.length];
-    for (int i = 0; i < o.length; i++) {
-      array[i] = o[i].toString();
-      array[i] = array[i].substring(0, array[i].indexOf("/"));
-    }
-    array = fuzzyWords(array, array.length);
-    return array;
+    return tokenizerService.segment(str);
   }
 
   // 问答
@@ -88,69 +81,62 @@ public class WeChatReplyService {
         break;
       }
     }
-    List<Integer> list = countNum(array, array.length);
-    if (que(array, array.length) == null && queOne(array, array.length) == null &&
-        interrogativeQue(array, array.length) == null) {
-      if (queTwo(text) == null) {
-        if (queThree(array) == null) {
-          return "抱歉，暂无解答";
-        }
-        return queThree(array);
+
+    // 图谱分支整体隔离：Neo4j 不可用或任一查询抛错时不再中断整轮问答，
+    // 而是当作「图谱本轮无结果」继续走 FAQ / 模板兜底（原实现会直接 500）。
+    List<Integer> list = null;
+    String queResult = null;
+    String queOneResult = null;
+    String interrogativeResult = null;
+    try {
+      list = countNum(array, array.length);
+      // 三个查询各执行一次，结果复用；原实现先判空调一遍、再取值调一遍，同样的查询跑了两遍。
+      queResult = que(array, array.length);
+      queOneResult = queOne(array, array.length);
+      interrogativeResult = interrogativeQue(array, array.length);
+    } catch (RuntimeException e) {
+      log.warn("[传统问答] 图谱检索失败，本轮跳过图谱分支并继续使用 FAQ/模板：{}",
+          e.getClass().getSimpleName());
+      list = null;
+      queResult = null;
+      queOneResult = null;
+      interrogativeResult = null;
+    }
+
+    boolean graphHit = list != null
+        && (queResult != null || queOneResult != null || interrogativeResult != null);
+    if (!graphHit) {
+      String faqAnswer = queTwo(text);
+      if (faqAnswer != null) {
+        return faqAnswer;
       }
-      return queTwo(text);
+      // 模板匹配只执行一次（原实现判空一次、取值一次，全表扫描翻倍）。
+      String templateAnswer = queThree(array);
+      if (templateAnswer != null) {
+        return templateAnswer;
+      }
+      return NO_ANSWER;
     }
     if (z == 1) {
-      return interrogativeQue(array, array.length);
+      // 原实现在这里可能返回 null，Controller 再拿 null 去 addSearch 会 NPE。
+      return interrogativeResult == null ? NO_ANSWER : interrogativeResult;
     }
     if (list.get(1) == 1) {
-      return queOne(array, array.length);
+      return queOneResult == null ? NO_ANSWER : queOneResult;
     } else if (list.get(1) > 1) {
-      return que(array, array.length);
+      return queResult == null ? NO_ANSWER : queResult;
     }
-    return null;
+    return NO_ANSWER;
   }
 
+  /** 读取模糊词；已抽取到 {@link TokenizerService}，此处仅委托以保持旧调用可用。 */
   public List<String> getFuzzyWords() {
-    List<String> list = new LinkedList<>();
-    File file = new File(fuzzyWordsPath);
-    if (!file.isAbsolute()) {
-      file = file.getAbsoluteFile();
-    }
-    if (!file.isFile()) {
-      System.err.println("[HanLP] 未找到模糊词文件：" + file.getAbsolutePath()
-          + "；本次问答将跳过模糊词替换。请参考 backend/hanlp-data/README.md 准备数据，"
-          + "或通过 HANLP_FUZZY_WORDS 指定路径。");
-      return list;
-    }
-    try (BufferedReader in = new BufferedReader(
-        new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
-      String line;
-      while ((line = in.readLine()) != null) {
-        if (!line.trim().isEmpty()) {
-          list.add(line);
-        }
-      }
-    } catch (IOException e) {
-      System.err.println("[HanLP] 读取模糊词文件失败：" + file.getAbsolutePath());
-      e.printStackTrace();
-    }
-    return list;
+    return tokenizerService.getFuzzyWords();
   }
 
+  /** 模糊词替换；已抽取到 {@link TokenizerService}，此处仅委托以保持旧调用可用。 */
   public String[] fuzzyWords(String[] str, int num) {
-    List<String> list = getFuzzyWords();
-    for (String s : list) {
-      String[] strings = s.split(" ");
-      for (int j = 0; j < strings.length - 1; j++) {
-        for (int k = 0; k < num; k++) {
-          if (str[k].equals(strings[j])) {
-            str[k] = strings[strings.length - 1];
-            break;
-          }
-        }
-      }
-    }
-    return str;
+    return tokenizerService.fuzzyWords(str, num);
   }
 
   public List<Integer> countNum(String[] str, int num) {
@@ -304,7 +290,14 @@ public class WeChatReplyService {
   public String queTwo(String str) {
     List<Question> Questions = weChatReplyMapper.findQue();
     for (Question i : Questions) {
+      if (i.getQuestion() == null || i.getQuestionStatus() == null) {
+        continue;
+      }
       if (i.getQuestion().equals(str) && i.getQuestionStatus().equals("1")) {
+        // database 允许 answer 为 NULL；命中空答案时不能把它当结果返回（原实现会一路 null 到 NPE）。
+        if (i.getAnswer() == null || i.getAnswer().trim().isEmpty()) {
+          continue;
+        }
         return i.getAnswer();
       }
     }
@@ -317,12 +310,28 @@ public class WeChatReplyService {
     int id = 0;
     List<QuestionTemplate> QuestionTemplates = weChatReplyMapper.findQueTemp();
     for (QuestionTemplate i : QuestionTemplates) {
+      if (i == null || i.getQuestionTemplate() == null) {
+        continue;
+      }
       weight = 0;
       String[] array = i.getQuestionTemplate().split("#");
       for (String s : array) {
         String[] split = s.split("_");
+        if (split.length < 2) {
+          // 非法模板项（缺「词_权重」结构）：跳过该分项，不让整轮问答抛数组越界。
+          continue;
+        }
+        double d;
+        try {
+          d = Double.parseDouble(split[1].trim());
+        } catch (NumberFormatException e) {
+          // 权重不是数字：跳过该分项。原实现在这里会抛异常导致 500。
+          continue;
+        }
+        if (Double.isNaN(d) || Double.isInfinite(d)) {
+          continue;
+        }
         for (String s1 : str) {
-          double d = Double.parseDouble(split[1]);
           if (s1.equals(split[0])) {
             weight += d;
           }
@@ -337,6 +346,14 @@ public class WeChatReplyService {
       List<Question> questions = weChatReplyMapper.findQue();
       for (Question j : questions) {
         if (j.getId() == id) {
+          // 必须同时校验启用状态与答案非空：原实现只按 id 取答案，
+          // 会把「已停用问题」或「空答案」当作模板命中返回。
+          if (j.getQuestionStatus() == null || !"1".equals(j.getQuestionStatus())) {
+            continue;
+          }
+          if (j.getAnswer() == null || j.getAnswer().trim().isEmpty()) {
+            continue;
+          }
           return j.getAnswer();
         }
       }

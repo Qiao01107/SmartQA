@@ -66,3 +66,6 @@ docs/archive/
 # 数据导入目录（/import_data 只允许读取此目录内的 .csv）
 # 目录由 ImportPathGuard 在首次调用时自动创建，不入库；按目录名匹配任意层级。
 import-data/
+
+# ---------- 数据库备份（含业务数据，禁止入库）----------
+database/backup/

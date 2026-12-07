@@ -61,16 +61,26 @@ export default {
         // 用户名下拉菜单选择事件
         handleCommand(command) {
             if (command == 'loginout') {
-                // 先请求后端吊销令牌，再清理本地状态；即使请求失败也照常退出本地。
-                this.$axios
-                    .post('/api/web_logout')
-                    .catch(() => {})
-                    .finally(() => {
-                        store.commit('clearLogin');
-                        this.$router.push('/login');
-                    });
+                this.doLogout();
             } else if (command == 'changeInformation') {
                 this.$router.push('/userInformation');
+            }
+        },
+        // 退出登录
+        doLogout() {
+            const token = store.state.token;
+            // 1) 先清本地登录态：点击即退出，不依赖网络请求是否成功/超时。
+            store.commit('clearLogin');
+            // 2) 跳转登录页；路由跳转失败则整页刷新兜底，避免停在原页面。
+            this.$router.replace('/login').catch(() => {
+                window.location.replace('/login');
+            });
+            // 3) 令牌仍然有效时通知服务端吊销 jti。此时 store 已被清空，
+            //    显式携带令牌，否则请求拦截器取不到 token，服务端无法吊销。
+            if (token) {
+                this.$axios
+                    .post('/api/web_logout', {}, { headers: { Authorization: 'Bearer ' + token } })
+                    .catch(() => {});
             }
         },
         // 侧边栏折叠
