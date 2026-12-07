@@ -104,11 +104,13 @@ Page({
             })
           }
         },
-        fail: function () {
+        fail: function (err) {
+          // 网络层失败：域名未校验通过、后端未启动、超时都会走到这里，先把真实原因打到控制台。
+          console.error('[login] /wechat_login request fail:', err && err.errMsg);
           wx.showModal({
             title: '哎呀～',
             showCancel: false,
-            content: '网络不在状态呢！'
+            content: '网络不在状态呢！请确认后端已启动（127.0.0.1:8081）且已关闭域名校验。'
           })
         },
         complete: function () {
