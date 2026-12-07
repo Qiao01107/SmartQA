@@ -39,9 +39,6 @@ Page({
         sending: false,
         notice: '',
         noticeType: '',
-        // 失败后保留的问题原文：仅在存在时显示「重发」，避免把成功后的提示也做成可点。
-        failedQuestion: '',
-        failedIsVoice: false,
 
         // 输入
         nowInput: 1,        // 1 键盘 2 语音 3 语音识别结果确认
@@ -312,7 +309,7 @@ Page({
     },
 
     /** 提交后先本地占位，避免用户盯着静止页面等答案。 */
-    appendPending: function (question) {
+    appendPending: function (question, isVoice) {
         var messages = this.data.messages.slice();
         var stamp = Date.now();
         messages.push({
@@ -325,6 +322,7 @@ Page({
             showEvidence: false,
             collected: 0,
             question: question,
+            isVoice: !!isVoice,
             answer: ''
         });
         messages.push({
@@ -337,10 +335,52 @@ Page({
             showEvidence: false,
             collected: 0,
             question: question,
+            isVoice: !!isVoice,
             answer: ''
         });
         this.setData({ messages: messages });
         this.scrollToBottom(messages.length);
+    },
+
+    /**
+     * 把本地占位气泡收尾成「失败气泡」。
+     *
+     * 为什么不只靠顶部提示条：提示条在会话栏下面，长对话里已被滚到屏幕外，
+     * 用户看不到「重发」；而且失败时后端往往也拿不到历史，占位气泡会永久停在
+     * 「正在检索知识库…」。所以这里就地改写气泡，重发入口始终跟在失败消息后面。
+     */
+    failPending: function (question, reason, isVoice) {
+        var messages = this.data.messages.map(function (item) {
+            if (!item.pending || item.question !== question) {
+                return item;
+            }
+            if (item.isUser) {
+                // 用户自己的问题保留为正常气泡，只是不再是「发送中」。
+                return Object.assign({}, item, { pending: false });
+            }
+            return Object.assign({}, item, {
+                pending: false,
+                failed: true,
+                failText: reason,
+                content: '本轮没有拿到回答'
+            });
+        });
+        this.setData({
+            messages: messages,
+            sending: false,
+            notice: '',
+            noticeType: '',
+            inputVal: isVoice ? '' : question
+        });
+        this.scrollToBottom(messages.length);
+    },
+
+    /** 登录失效时直接丢弃占位气泡：request 层会跳回登录页，留个失败气泡没有意义。 */
+    dropPending: function (question) {
+        var messages = this.data.messages.filter(function (item) {
+            return !(item.pending && item.question === question);
+        });
+        this.setData({ messages: messages });
     },
 
     toggleEvidence: function (e) {
@@ -399,35 +439,17 @@ Page({
             sending: true,
             notice: '',
             noticeType: '',
-            failedQuestion: '',
-            failedIsVoice: false,
             inputVal: ''
         });
-        this.appendPending(question);
+        this.appendPending(question, isVoice);
 
         this.ensureSession(function (session) {
             if (!session) {
-                that.setData({
-                    sending: false,
-                    notice: '会话创建失败，本轮问题未提交',
-                    noticeType: 'error',
-                    failedQuestion: question,
-                    failedIsVoice: !!isVoice,
-                    inputVal: isVoice ? '' : question
-                });
-                that.loadMessages(that.data.session ? that.data.session.sessionId : '');
+                that.failPending(question, '会话创建失败，本轮问题未提交', isVoice);
                 return;
             }
             if (session.status === 'CLOSED') {
-                that.setData({
-                    sending: false,
-                    notice: '该会话已关闭，请新建会话后再提问',
-                    noticeType: 'error',
-                    failedQuestion: question,
-                    failedIsVoice: !!isVoice,
-                    inputVal: isVoice ? '' : question
-                });
-                that.loadMessages(session.sessionId);
+                that.failPending(question, '该会话已关闭，请新建会话后再提问', isVoice);
                 return;
             }
 
@@ -438,28 +460,17 @@ Page({
                 isVoice: !!isVoice
             }, function (err, result) {
                 if (err) {
-                    that.setData({
-                        sending: false,
-                        notice: qa.isAuthExpired(err) ? '' : '网络异常，本轮问题未提交成功，可重新发送',
-                        noticeType: qa.isAuthExpired(err) ? '' : 'error',
-                        failedQuestion: qa.isAuthExpired(err) ? '' : question,
-                        failedIsVoice: !!isVoice,
-                        inputVal: isVoice ? '' : question
-                    });
-                    that.loadMessages(session.sessionId);
+                    if (qa.isAuthExpired(err)) {
+                        that.dropPending(question);
+                        that.setData({ sending: false });
+                        return;
+                    }
+                    that.failPending(question, '网络异常，本轮问题未提交成功', isVoice);
                     return;
                 }
                 if (!result.ok) {
                     var body = result.body || {};
-                    that.setData({
-                        sending: false,
-                        notice: body.message || '本轮问答未完成',
-                        noticeType: 'error',
-                        failedQuestion: question,
-                        failedIsVoice: !!isVoice,
-                        inputVal: isVoice ? '' : question
-                    });
-                    that.loadMessages(session.sessionId);
+                    that.failPending(question, body.message || '本轮问答未完成', isVoice);
                     return;
                 }
 
@@ -480,23 +491,27 @@ Page({
     },
 
     /**
-     * 失败提示旁的一键重发。
+     * 失败气泡里的「重发」。
      *
-     * 直接复用 submit：requestId 在 submit 内部重新生成，重发不会和上一次失败的请求共用幂等键；
-     * 只有本地存在失败问题原文时才会显示入口，成功回答后该标记已被清空。
+     * 先移除这条失败气泡再走 submit：后端没有这条记录，留着会和重试后的新气泡重复；
+     * 若再次失败，新气泡仍会自带「重发」，不会越堆越多。
      */
-    retryLast: function () {
-        var question = this.data.failedQuestion;
+    retryMessage: function (e) {
+        var question = e.currentTarget.dataset.question;
+        // dataset 里的布尔值可能被序列化成字符串，直接 !! 会把 "false" 当成 true
+        var rawVoice = e.currentTarget.dataset.voice;
+        var isVoice = rawVoice === true || rawVoice === 'true';
         if (!question) {
             return;
         }
-        var isVoice = this.data.failedIsVoice;
-        this.setData({
-            failedQuestion: '',
-            failedIsVoice: false,
-            notice: '',
-            noticeType: ''
+        if (this.data.sending) {
+            wx.showToast({ title: '正在回答，请稍候', icon: 'none' });
+            return;
+        }
+        var messages = this.data.messages.filter(function (item) {
+            return !(item.failed && item.question === question);
         });
+        this.setData({ messages: messages, notice: '', noticeType: '' });
         this.submit(question, isVoice);
     },
 

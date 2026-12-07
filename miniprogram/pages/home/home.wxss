@@ -8,9 +8,15 @@ page {
 
 /* 整页改为纵向弹性布局：会话栏 + 消息区 + 输入栏，输入栏不再遮挡消息。 */
 .qa-page {
+  /* 用固定定位锁定视口：带 tabBar 时 100vh 会把页面撑高，整页可滚动，
+     顶部会话栏与提示条会被滚到屏幕外。 */
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   display: flex;
   flex-direction: column;
-  height: 100vh;
   box-sizing: border-box;
   background-color: #f1f1f1;
 }
@@ -86,19 +92,31 @@ page {
   font-size: 24rpx;
   line-height: 1.5;
   flex-shrink: 0;
+}
+
+/* 失败气泡：原因 + 就地重发，跟在没拿到回答的那条消息下面 */
+.qa-fail {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 1.5vw;
+  padding: 1.5vw 2vw;
+  border-radius: 8rpx;
+  background-color: #fff1f0;
+  border: 1px solid #ffccc7;
 }
 
-.qa-notice-text {
+.qa-fail-text {
   flex: 1;
+  font-size: 22rpx;
+  line-height: 1.5;
+  color: #a8071a;
 }
 
-/* 一键重发：只在失败且存在原问题时出现，与提示文案同一行右对齐 */
-.qa-retry {
+.qa-fail-retry {
   margin-left: 2vw;
   flex-shrink: 0;
-  font-size: 24rpx;
+  font-size: 22rpx;
   color: #1296db;
   text-decoration: underline;
 }
