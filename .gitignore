@@ -7,6 +7,8 @@
 target/
 dist/
 build/
+# WorkBuddy 文档流水线中间产物（md/html/校验输出，可随时重新生成）
+output/
 *.class
 *.war
 *.ear
