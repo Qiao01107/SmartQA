@@ -348,8 +348,11 @@ Page({
      * 为什么不只靠顶部提示条：提示条在会话栏下面，长对话里已被滚到屏幕外，
      * 用户看不到「重发」；而且失败时后端往往也拿不到历史，占位气泡会永久停在
      * 「正在检索知识库…」。所以这里就地改写气泡，重发入口始终跟在失败消息后面。
+     *
+     * 不再回填输入框：失败气泡自带「重发」，回填会让同一句话出现两个入口，
+     * 用户容易点重发后再按一次发送，反而制造重复提问。
      */
-    failPending: function (question, reason, isVoice) {
+    failPending: function (question, reason) {
         var messages = this.data.messages.map(function (item) {
             if (!item.pending || item.question !== question) {
                 return item;
@@ -369,8 +372,7 @@ Page({
             messages: messages,
             sending: false,
             notice: '',
-            noticeType: '',
-            inputVal: isVoice ? '' : question
+            noticeType: ''
         });
         this.scrollToBottom(messages.length);
     },
@@ -445,11 +447,11 @@ Page({
 
         this.ensureSession(function (session) {
             if (!session) {
-                that.failPending(question, '会话创建失败，本轮问题未提交', isVoice);
+                that.failPending(question, '会话创建失败，本轮问题未提交');
                 return;
             }
             if (session.status === 'CLOSED') {
-                that.failPending(question, '该会话已关闭，请新建会话后再提问', isVoice);
+                that.failPending(question, '该会话已关闭，请新建会话后再提问');
                 return;
             }
 
@@ -465,12 +467,12 @@ Page({
                         that.setData({ sending: false });
                         return;
                     }
-                    that.failPending(question, '网络异常，本轮问题未提交成功', isVoice);
+                    that.failPending(question, '网络异常，本轮问题未提交成功');
                     return;
                 }
                 if (!result.ok) {
                     var body = result.body || {};
-                    that.failPending(question, body.message || '本轮问答未完成', isVoice);
+                    that.failPending(question, body.message || '本轮问答未完成');
                     return;
                 }
 
