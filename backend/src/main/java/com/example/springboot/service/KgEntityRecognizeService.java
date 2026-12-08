@@ -17,14 +17,24 @@ import org.neo4j.driver.Session;
 import org.springframework.stereotype.Service;
 
 /**
- * M3 知识图谱问答——实体识别与实体匹配。
+ * M3 知识图谱问答——问句实体识别（识别可视化）。
  *
- * <p>首版采用轻量方案，不引入向量检索或新的 NLP 模型：直接读取 Neo4j 现有节点，
- * 先对问句做 HanLP 分词，再分别用「分词词项精确命中」和「实体名在问句中子串命中」两种方式
- * 匹配实体；命中结果按实体名长度从长到短排序，避免短名优先覆盖更具体的长实体。
+ * <p><b>定位</b>：本类只服务 {@code POST /kg_recognize}，回答的是「这句话里提到了图谱中的
+ * 哪些实体」，用于联调与演示时查看识别结果。<b>生产问答链路不经过本类</b>。
  *
- * <p>识别只负责「问句里涉及哪个图谱实体」，关系查询、证据整理在后续步骤实现；
- * 未命中实体时返回空列表，不允许编造实体。
+ * <p><b>与主链路的分工和语义差异（重要）</b>：
+ * 主链路的实体匹配在 {@link GraphEvidenceService} 的实体解析步骤，语义是「候选短语与节点
+ * {@code name} 完全相等」，同名多节点按「度数降序、bid 升序」确定性消歧。之所以必须严格：
+ * 匹配结果直接决定 Cypher 的查询起点，放宽一步就会把「张三丰」当成「张三」去查，
+ * 把另一个人的属性当作答案返回。
+ *
+ * <p>本类反过来采用「分词词项相等 <b>或</b> 问句子串包含」，覆盖面更宽，适合展示「提到了什么」，
+ * 但这种宽匹配不能作为查询依据。因此同一个问句在两处可能给出不同结果
+ * （例如「张三丰的职称」：本类命中「张三」，主链路不命中）——这是有意的宽窄分工，不是缺陷；
+ * 演示时若要两处对照，需说明这一点。
+ *
+ * <p>识别只负责「问句里涉及哪个图谱实体」；关系查询、证据整理、来源拼接都在
+ * {@link GraphEvidenceService}。未命中实体时返回空列表，不允许编造实体。
  */
 @Service
 public class KgEntityRecognizeService {
@@ -66,17 +76,13 @@ public class KgEntityRecognizeService {
   }
 
   /**
-   * 取识别结果中优先级最高的一个实体，供后续一跳关系查询使用。
+   * 从 Neo4j 读取全部带名称的节点，作为实体候选集。
    *
-   * @param question 用户原始问句
-   * @return 命中的首个实体；未命中返回 {@code null}
+   * <p><b>已知限制</b>：整表读取，没有 LIMIT、也没有缓存——每次调用都会把全库节点名拉一遍。
+   * 当前种子图谱只有 6 个节点，代价可以忽略；图谱规模上去之后这里会先成为瓶颈，
+   * 届时应当改成「按候选短语查询」（主链路的实体解析走的就是这条路）或加短周期缓存。
+   * 暂时不改的理由：本类只服务调试接口，不在用户请求的关键路径上。
    */
-  public RecognizedEntity recognizeFirst(String question) {
-    List<RecognizedEntity> list = recognize(question);
-    return list.isEmpty() ? null : list.get(0);
-  }
-
-  /** 从 Neo4j 读取全部带名称的节点，作为实体候选集。 */
   private List<RecognizedEntity> loadGraphEntities() {
     List<RecognizedEntity> entities = new ArrayList<>();
     try (Session session = driver.session()) {
