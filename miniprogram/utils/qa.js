@@ -114,14 +114,34 @@ function legacyStatusText(item) {
 }
 
 /**
- * 把一轮问答的响应翻译成提示条内容。
- * 降级 / 证据不足 / 失败都必须让用户看见，而不是静默返回一句空回答。
+ * 把一轮问答的响应翻译成顶部提示条内容。
+ *
+ * <p>与 statusText 同源判定（都以 resultType 为准），并且**只补气泡里没有的信息**：
+ * 气泡负责「这一轮是什么结果」，提示条负责「为什么 / 要不要重试」。两者各说一遍同一句话
+ * 会让同一条消息上出现两处同义提示，也会在 status 与 resultType 组合变化时互相矛盾。
+ *
+ * <p>因此这里不再硬编码降级文案——FALLBACK 的结论已由气泡表达（「已降级：…知识库原文」）。
+ * 后端的 FALLBACK message 固定为「模型生成不可用（原因），已回退为知识库原文，未做任何推断」，
+ * 与气泡同义，同样不再重复；其中的具体原因属于诊断信息，留在 degradedSources 字段里排查用。
  */
 function describeResult(body) {
     body = body || {};
+    if (body.resultType) {
+        var type = body.resultType;
+        var reason = body.message || '';
+        if (type === 'ERROR' && reason) {
+            return { notice: reason, noticeType: 'error' };
+        }
+        if (type === 'INSUFFICIENT' && reason) {
+            return { notice: reason, noticeType: 'warn' };
+        }
+        // NORMAL / DIRECT / FALLBACK：气泡已完整表达结果，不再叠加提示条。
+        return { notice: '', noticeType: '' };
+    }
+    // 兼容路径：旧响应没有 resultType 字段时，退回按 status / degraded 判定。
     if (body.degraded) {
         return {
-            notice: '模型生成暂不可用，已回退为知识库原文（未做推断）',
+            notice: body.message || '模型生成暂不可用，已回退为知识库原文（未做推断）',
             noticeType: 'warn'
         };
     }
