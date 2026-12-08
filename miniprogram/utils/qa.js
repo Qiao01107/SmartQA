@@ -41,29 +41,46 @@ function collectKey(question, answer) {
     return (question || '') + '\u0001' + (answer || '');
 }
 
+/** 需求文档五态的界面文案（NORMAL 还需按 modelMode 再区分，单独处理）。 */
+var RESULT_TEXT = {
+    DIRECT: '知识库直接回答',
+    FALLBACK: '已降级：模型生成不可用，以下为知识库原文',
+    INSUFFICIENT: '证据不足，已拒答',
+    ERROR: '处理失败'
+};
+
 /**
  * 把后端消息翻译成一句用户能看懂的状态说明。
  * 不直接把 SUCCESS / INSUFFICIENT 之类的枚举抛到界面上。
+ *
+ * 以 resultType 为准：它是需求文档定义的五态权威字段（NORMAL / DIRECT /
+ * FALLBACK / INSUFFICIENT / ERROR）。status 只有三值、answerMode 是回答产生方式，
+ * 用它们拼五态属于二次推断，后端一旦调整组合就会显示错。
  */
 function statusText(item) {
     if (!item || item.role !== 'ASSISTANT') {
         return '';
     }
-    if (item.status === 'SUCCESS') {
-        if (item.degraded) {
-            return '已降级：模型生成不可用，以下为知识库原文';
-        }
-        if (item.answerMode === 'DIRECT') {
-            return '知识库直接回答';
-        }
-        if (item.answerMode === 'GENERATED') {
+    switch (item.resultType) {
+        case 'NORMAL':
+            // 模拟模型必须标出来，否则会被当成真实大模型产出。
             return item.modelMode === 'MOCK' ? '基于证据生成（模拟模型）' : '基于证据生成';
-        }
-        return '已回答';
+        case 'DIRECT':
+            return RESULT_TEXT.DIRECT;
+        case 'FALLBACK':
+            return RESULT_TEXT.FALLBACK;
+        case 'INSUFFICIENT':
+            return RESULT_TEXT.INSUFFICIENT;
+        case 'ERROR':
+            return errorText(item);
+        default:
+            // resultType 缺失（旧数据、旧接口）时退回原判定，避免历史记录全显示「处理失败」。
+            return legacyStatusText(item);
     }
-    if (item.status === 'INSUFFICIENT') {
-        return '证据不足，已拒答';
-    }
+}
+
+/** ERROR 是笼统状态，按稳定错误码补出可诊断的原因。 */
+function errorText(item) {
     if (item.errorCode === 'LLM_DISABLED') {
         return '已检索到证据，但模型生成未启用';
     }
@@ -73,7 +90,27 @@ function statusText(item) {
     if (item.errorCode === 'LLM_OUTPUT_REJECTED') {
         return '生成结果未通过真实性校验，已拒绝';
     }
-    return item.message || '处理失败';
+    return item.message || RESULT_TEXT.ERROR;
+}
+
+/** 兼容路径：resultType 缺失时按 status / answerMode / degraded 推断（旧逻辑，保持原样）。 */
+function legacyStatusText(item) {
+    if (item.status === 'SUCCESS') {
+        if (item.degraded) {
+            return RESULT_TEXT.FALLBACK;
+        }
+        if (item.answerMode === 'DIRECT') {
+            return RESULT_TEXT.DIRECT;
+        }
+        if (item.answerMode === 'GENERATED') {
+            return item.modelMode === 'MOCK' ? '基于证据生成（模拟模型）' : '基于证据生成';
+        }
+        return '已回答';
+    }
+    if (item.status === 'INSUFFICIENT') {
+        return RESULT_TEXT.INSUFFICIENT;
+    }
+    return errorText(item);
 }
 
 /**
