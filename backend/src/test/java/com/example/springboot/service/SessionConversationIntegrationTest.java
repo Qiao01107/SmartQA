@@ -76,15 +76,15 @@ class SessionConversationIntegrationTest {
   @Test
   @DisplayName("4 组多轮追问：每组 2 轮，第二轮必须真正用到上下文")
   void fourFollowUpGroups() {
-    // 第 1 组：代词「他」→ 张三
+    // 第 1 组：代词「它」→ 计算机（通用知识问答）
     String s1 = newSession(USER_A);
-    QaResponse first = ask(s1, USER_A, "g1-1", "张三的职称是什么");
+    QaResponse first = ask(s1, USER_A, "g1-1", "计算机由什么组成");
     assertThat(first.getStatus()).isEqualTo(QaStatus.SUCCESS);
-    assertThat(first.getAnswer()).contains("教授");
-    QaResponse second = ask(s1, USER_A, "g1-2", "他所属什么学院");
-    assertThat(second.getResolvedQuestion()).contains("张三").doesNotContain("他");
+    assertThat(first.getAnswer()).contains("硬件系统");
+    QaResponse second = ask(s1, USER_A, "g1-2", "它由哪些部分组成");
+    assertThat(second.getResolvedQuestion()).contains("计算机").doesNotContain("它");
     assertThat(second.getRewriteApplied()).isTrue();
-    assertThat(second.getAnswer()).contains("计算机学院");
+    assertThat(second.getAnswer()).contains("硬件系统");
 
     // 第 2 组：代词「它」→ 软件工程
     String s2 = newSession(USER_A);
@@ -113,10 +113,10 @@ class SessionConversationIntegrationTest {
   @DisplayName("会话隔离：另一个会话的第一轮不会引用本会话上下文")
   void sessionsAreIsolated() {
     String withContext = newSession(USER_A);
-    ask(withContext, USER_A, "iso-1", "张三的职称是什么");
+    ask(withContext, USER_A, "iso-1", "计算机由什么组成");
 
     String fresh = newSession(USER_A);
-    QaResponse firstTurn = ask(fresh, USER_A, "iso-2", "他是什么职称");
+    QaResponse firstTurn = ask(fresh, USER_A, "iso-2", "它由哪些部分组成");
 
     assertThat(firstTurn.getRewriteApplied()).isFalse();
     assertThat(firstTurn.getStatus()).isEqualTo(QaStatus.INSUFFICIENT);
@@ -139,20 +139,20 @@ class SessionConversationIntegrationTest {
   @DisplayName("重置上下文：不再引用旧上下文，但历史仍可查看")
   void resetStopsContextButKeepsHistory() {
     String sessionId = newSession(USER_A);
-    ask(sessionId, USER_A, "reset-1", "张三的职称是什么");
-    QaResponse before = ask(sessionId, USER_A, "reset-2", "他所属什么学院");
-    assertThat(before.getResolvedQuestion()).contains("张三");
+    ask(sessionId, USER_A, "reset-1", "计算机由什么组成");
+    QaResponse before = ask(sessionId, USER_A, "reset-2", "它由哪些部分组成");
+    assertThat(before.getResolvedQuestion()).contains("计算机");
 
     sessionService.resetContext(sessionId, USER_A);
 
-    QaResponse after = ask(sessionId, USER_A, "reset-3", "他是什么职称");
+    QaResponse after = ask(sessionId, USER_A, "reset-3", "它由哪些部分组成");
     assertThat(after.getRewriteApplied()).isFalse();
     assertThat(after.getStatus()).isEqualTo(QaStatus.INSUFFICIENT);
 
     List<QaMessageView> history = sessionService.history(sessionId, USER_A, 50);
     // 重置没有删除历史：2 轮（4 条）+ 重置后 1 轮（2 条）= 6 条。
     assertThat(history).hasSize(6);
-    assertThat(history.get(0).getOriginalQuestion()).isEqualTo("张三的职称是什么");
+    assertThat(history.get(0).getOriginalQuestion()).isEqualTo("计算机由什么组成");
   }
 
   @Test
@@ -160,8 +160,8 @@ class SessionConversationIntegrationTest {
   void duplicateRequestIsStoredOnce() {
     String sessionId = newSession(USER_A);
 
-    QaResponse first = ask(sessionId, USER_A, "idem-1", "张三的职称是什么");
-    QaResponse second = ask(sessionId, USER_A, "idem-1", "张三的职称是什么");
+    QaResponse first = ask(sessionId, USER_A, "idem-1", "计算机由什么组成");
+    QaResponse second = ask(sessionId, USER_A, "idem-1", "计算机由什么组成");
 
     assertThat(second.getMessageId()).isEqualTo(first.getMessageId());
     assertThat(second.getMessage()).contains("重复请求");
@@ -172,16 +172,16 @@ class SessionConversationIntegrationTest {
   @DisplayName("历史记录：原问题、改写后问题、证据都可追溯")
   void historyKeepsOriginalResolvedAndEvidence() {
     String sessionId = newSession(USER_A);
-    ask(sessionId, USER_A, "hist-1", "张三的职称是什么");
-    ask(sessionId, USER_A, "hist-2", "他所属什么学院");
+    ask(sessionId, USER_A, "hist-1", "计算机由什么组成");
+    ask(sessionId, USER_A, "hist-2", "它由哪些部分组成");
 
     List<QaMessageView> history = sessionService.history(sessionId, USER_A, 50);
 
     assertThat(history).hasSize(4);
     QaMessageView pronounTurn = history.get(2);
     assertThat(pronounTurn.getRole()).isEqualTo("USER");
-    assertThat(pronounTurn.getOriginalQuestion()).isEqualTo("他所属什么学院");
-    assertThat(pronounTurn.getResolvedQuestion()).contains("张三");
+    assertThat(pronounTurn.getOriginalQuestion()).isEqualTo("它由哪些部分组成");
+    assertThat(pronounTurn.getResolvedQuestion()).contains("计算机");
     assertThat(pronounTurn.isRewriteApplied()).isTrue();
 
     QaMessageView answer = history.get(3);
@@ -205,10 +205,10 @@ class SessionConversationIntegrationTest {
   @DisplayName("关闭会话：后续提问被拒绝，历史仍可查询")
   void closedSessionRejectsNewQuestions() {
     String sessionId = newSession(USER_A);
-    ask(sessionId, USER_A, "close-1", "张三的职称是什么");
+    ask(sessionId, USER_A, "close-1", "计算机由什么组成");
     sessionService.close(sessionId, USER_A);
 
-    assertThatThrownBy(() -> ask(sessionId, USER_A, "close-2", "张三的职称是什么"))
+    assertThatThrownBy(() -> ask(sessionId, USER_A, "close-2", "计算机由什么组成"))
         .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
     assertThat(sessionService.history(sessionId, USER_A, 50)).hasSize(2);
   }

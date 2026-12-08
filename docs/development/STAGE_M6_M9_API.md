@@ -103,6 +103,7 @@ user      : 【问题】<本轮问题> 【证据】<本轮通过门禁的证据�
 | `SUCCESS` + `GENERATED` | — | 证据充分且生成结果通过校验 | 历史参与提示词 |
 | `SUCCESS` + `FALLBACK` | 见 `message` | 模型失败/输出被拒，回退证据原文 | 回退正文只来自本轮证据 |
 | `INSUFFICIENT` | `INSUFFICIENT_EVIDENCE` | 无证据或证据矛盾 | **历史不能替代证据** |
+| `INSUFFICIENT` | `IDENTITY_UNCONFIRMED` | 问题涉及具体个人，身份无法唯一确认（重名） | 无：不返回任何个人属性与证据 |
 | `ERROR` | `KNOWLEDGE_SOURCE_UNAVAILABLE` | 来源失效且无可用证据 | 无 |
 | `ERROR` | `LLM_DISABLED` | 证据充分但模型未启用（当前默认） | 无 |
 | `ERROR` | `LLM_CALL_FAILED` | 模型调用失败且没有可回退证据 | 无 |

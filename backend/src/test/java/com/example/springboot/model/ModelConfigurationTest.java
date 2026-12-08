@@ -15,8 +15,19 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
  */
 class ModelConfigurationTest {
 
+  /**
+   * 显式把 LLM 配置清空再跑：本机 .env 可能已开启真实模型，
+   * 若直接继承环境变量，「默认关闭」「缺凭据」这类用例会被环境污染成假失败。
+   * 各用例自己的 withPropertyValues 会覆盖这里的默认值。
+   */
   private final ApplicationContextRunner runner = new ApplicationContextRunner()
-      .withUserConfiguration(ModelConfiguration.class);
+      .withUserConfiguration(ModelConfiguration.class)
+      .withPropertyValues(
+          "llm.enabled=false",
+          "llm.adapter=disabled",
+          "llm.base-url=",
+          "llm.model=",
+          "llm.api-key=");
 
   @Test
   @DisplayName("默认配置（未显式开启）：装配 DisabledModelClient，普通运行不会拿到 Mock")

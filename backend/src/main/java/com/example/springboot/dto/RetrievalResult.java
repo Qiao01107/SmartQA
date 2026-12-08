@@ -23,6 +23,19 @@ public class RetrievalResult {
   /** 各来源状态。 */
   private List<RetrievalSource> sources = new ArrayList<>();
 
+  /**
+   * 问题中出现的「人员实体」名称。
+   *
+   * <p>知识库的范围是通用知识（概念、定义、原理、术语），不承担个人身份或属性查询：
+   * 姓名可能重名，无法确认问的是哪一个人。只要命中人员节点，编排层就不再使用任何证据作答，
+   * 而是明确回复「无法确认身份」。这里只记录名称，不记录任何个人属性。
+   */
+  private List<String> identityMentions = new ArrayList<>();
+
+  public boolean hasIdentityMentions() {
+    return identityMentions != null && !identityMentions.isEmpty();
+  }
+
   public boolean hasDirectAnswer() {
     return directAnswer != null && !directAnswer.isBlank();
   }
@@ -70,5 +83,13 @@ public class RetrievalResult {
 
   public void setSources(List<RetrievalSource> sources) {
     this.sources = sources == null ? new ArrayList<>() : sources;
+  }
+
+  public List<String> getIdentityMentions() {
+    return identityMentions;
+  }
+
+  public void setIdentityMentions(List<String> identityMentions) {
+    this.identityMentions = identityMentions == null ? new ArrayList<>() : identityMentions;
   }
 }

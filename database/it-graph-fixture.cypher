@@ -31,3 +31,9 @@ CREATE (a)-[:所属 {name: '所属'}]->(b);
 
 MATCH (a:Department {name: '计算机学院'}), (b:Major {name: '软件工程'})
 CREATE (a)-[:开设 {name: '开设'}]->(b);
+
+// 概念实体之间的关系：用于「软件工程属于哪个学院」这类通用知识问题。
+// 注意：本夹具中的 Person 节点只用于验证「人员身份类问题必须拒答」的护栏，
+// 不属于知识库可回答范围。
+MATCH (a:Major {name: '软件工程'}), (b:Department {name: '计算机学院'})
+CREATE (a)-[:所属 {name: '所属'}]->(b);

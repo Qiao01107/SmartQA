@@ -146,6 +146,26 @@ class QaChainBranchRegressionTest {
   }
 
   @Test
+  @DisplayName("9. 人员身份类问题：即使图谱登记了该人属性，也拒答且不回传个人证据")
+  void personIdentityIsRefused() {
+    properties.setEnabled(true);
+    ModelClient probe = mock(ModelClient.class);
+    RetrievalResult withPerson = direct(RetrievalService.SOURCE_GRAPH, "张三的职称是教授");
+    withPerson.setIdentityMentions(List.of("张三"));
+    when(retrievalService.retrieve(anyString())).thenReturn(withPerson);
+
+    QaResponse response = service(probe).ask(request(), USER);
+
+    assertThat(response.getStatus()).isEqualTo(QaStatus.INSUFFICIENT);
+    assertThat(response.getAnswerMode()).isNull();
+    assertThat(response.getErrorCode()).isEqualTo(QaService.ERROR_IDENTITY_UNCONFIRMED);
+    assertThat(response.getAnswer()).doesNotContain("教授");
+    assertThat(response.getEvidence()).isEmpty();
+    assertThat(response.getSources()).isEmpty();
+    verify(probe, never()).generate(any());
+  }
+
+  @Test
   @DisplayName("4. 证据充分：生成回答，且返回的证据必须是模型真实引用到的")
   void generateWithSufficientEvidence() {
     properties.setEnabled(true);

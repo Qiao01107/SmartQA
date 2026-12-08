@@ -98,11 +98,11 @@ class QaHttpIntegrationTest {
   void aliasBehavesTheSame() throws Exception {
     mockMvc.perform(post("/qa/llm/ask").header("Authorization", bearer(USER_A))
             .contentType(MediaType.APPLICATION_JSON)
-            .content("{\"question\":\"张三的职称是什么\"}"))
+            .content("{\"question\":\"计算机学院开设了什么专业\"}"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("SUCCESS"))
         .andExpect(jsonPath("$.answerMode").value("DIRECT"))
-        .andExpect(jsonPath("$.answer").value("张三的职称是教授"));
+        .andExpect(jsonPath("$.answer").value("计算机学院的开设是软件工程"));
   }
 
   @Test
@@ -131,7 +131,7 @@ class QaHttpIntegrationTest {
     // 第一轮
     mockMvc.perform(post("/qa/ask").header("Authorization", bearer(USER_A))
             .contentType(MediaType.APPLICATION_JSON)
-            .content("{\"question\":\"张三的职称是什么\",\"requestId\":\"s-1\",\"sessionId\":\""
+            .content("{\"question\":\"计算机由什么组成\",\"requestId\":\"s-1\",\"sessionId\":\""
                 + sessionId + "\"}"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.sessionId").value(sessionId))
@@ -141,19 +141,19 @@ class QaHttpIntegrationTest {
     // 第二轮：代词消解
     mockMvc.perform(post("/qa/ask").header("Authorization", bearer(USER_A))
             .contentType(MediaType.APPLICATION_JSON)
-            .content("{\"question\":\"他所属什么学院\",\"requestId\":\"s-2\",\"sessionId\":\""
+            .content("{\"question\":\"它由哪些部分组成\",\"requestId\":\"s-2\",\"sessionId\":\""
                 + sessionId + "\"}"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.rewriteApplied").value(true))
-        .andExpect(jsonPath("$.resolvedQuestion").value(org.hamcrest.Matchers.containsString("张三")))
-        .andExpect(jsonPath("$.answer").value("张三的所属是计算机学院"));
+        .andExpect(jsonPath("$.resolvedQuestion").value(org.hamcrest.Matchers.containsString("计算机")))
+        .andExpect(jsonPath("$.answer").value("计算机由硬件系统和软件系统组成"));
 
     // 历史
     mockMvc.perform(get("/qa/session/" + sessionId + "/messages")
             .header("Authorization", bearer(USER_A)))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.length()").value(4))
-        .andExpect(jsonPath("$[2].originalQuestion").value("他所属什么学院"))
+        .andExpect(jsonPath("$[2].originalQuestion").value("它由哪些部分组成"))
         .andExpect(jsonPath("$[3].evidence").isArray());
 
     // 重置
@@ -165,7 +165,7 @@ class QaHttpIntegrationTest {
     // 重置后：不再引用旧上下文
     mockMvc.perform(post("/qa/ask").header("Authorization", bearer(USER_A))
             .contentType(MediaType.APPLICATION_JSON)
-            .content("{\"question\":\"他是什么职称\",\"requestId\":\"s-3\",\"sessionId\":\""
+            .content("{\"question\":\"它由哪些部分组成\",\"requestId\":\"s-3\",\"sessionId\":\""
                 + sessionId + "\"}"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.rewriteApplied").value(false))

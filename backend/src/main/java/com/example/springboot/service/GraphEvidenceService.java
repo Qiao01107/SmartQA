@@ -106,6 +106,21 @@ public class GraphEvidenceService {
           + "elementId(r) AS relationId "
           + "LIMIT $limit";
 
+  /**
+   * 人员实体探测：只回答「问题里是否出现了知识库登记过的人员姓名」。
+   *
+   * <p>知识库只覆盖通用知识，不承担个人身份/属性查询（姓名可能重名，无法唯一确认）。
+   * 这里只取姓名用于判定「身份无法确认」，<b>不返回任何个人属性</b>，
+   * 也不参与回答内容生成。
+   */
+  private static final String PERSON_CYPHER =
+      "MATCH (n) "
+          + "WHERE n.name IN $names AND any(l IN labels(n) WHERE toLower(l) = 'person') "
+          + "RETURN DISTINCT n.name AS name LIMIT $limit";
+
+  /** 单轮最多识别多少个人员姓名。 */
+  private static final int MAX_PERSON_MENTIONS = 5;
+
   private final Driver driver;
   private final QueryNormalizer queryNormalizer;
 
@@ -153,9 +168,40 @@ public class GraphEvidenceService {
     return evidence;
   }
 
+  /**
+   * 探测问题中出现的人员姓名（仅用于「无法确认身份」判定）。
+   *
+   * <p>只做姓名精确匹配，不做模糊匹配：模糊匹配会把普通名词误判成人名。
+   * 图谱不可用时直接抛出，由检索层按来源失败处理，不影响其它来源。
+   *
+   * @param terms 归一化后的分词
+   * @return 命中的人员姓名；没有命中返回空列表
+   */
+  public List<String> findPersonMentions(List<String> terms) {
+    List<String> relationWords = distinct(terms);
+    if (relationWords.isEmpty()) {
+      return List.of();
+    }
+    List<String> phrases = queryNormalizer.candidatePhrases(relationWords);
+    if (phrases.isEmpty()) {
+      return List.of();
+    }
+    try (Session session = driver.session()) {
+      Result result = session.run(PERSON_CYPHER,
+          parameters("names", phrases, "limit", MAX_PERSON_MENTIONS));
+      List<String> names = new ArrayList<>();
+      while (result.hasNext() && names.size() < MAX_PERSON_MENTIONS) {
+        String name = text(result.next(), "name");
+        if (name != null && !names.contains(name)) {
+          names.add(name);
+        }
+      }
+      return names;
+    }
+  }
+
   /** 解析实体：候选短语按「长词优先」逐个尝试，同名多节点按度数消歧。 */
-  private List<EntityNode> resolveEntities(Session session, List<String> phrases) {
-    Map<String, List<EntityNode>> candidatesByName = queryEntities(session, phrases);
+  private List<EntityNode> resolveEntities(Session session, List<String> phrases) {    Map<String, List<EntityNode>> candidatesByName = queryEntities(session, phrases);
     List<EntityNode> entities = new ArrayList<>();
     Set<String> resolvedNames = new LinkedHashSet<>();
     for (String phrase : phrases) {

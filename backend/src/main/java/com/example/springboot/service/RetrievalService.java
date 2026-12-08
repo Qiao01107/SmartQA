@@ -108,9 +108,21 @@ public class RetrievalService {
       log.warn("[检索] 分词失败，模板与图谱检索将不可用：{}", e.getClass().getSimpleName());
     }
 
+    // 1.5) 人员实体探测：知识库只覆盖通用知识（概念/定义/原理/术语），
+    //      不承担个人身份或属性查询——姓名可能重名，无法确认问的是哪一个人。
+    //      一旦命中人员姓名，编排层会直接回复「无法确认身份」，因此这里只需拿到姓名，
+    //      不需要、也不允许把个人属性带进证据集合。
+    if (!terms.isEmpty()) {
+      try {
+        result.setIdentityMentions(graphEvidenceService.findPersonMentions(terms));
+      } catch (RuntimeException e) {
+        // 图谱不可用时不影响其它来源；真正的来源故障会在图谱检索阶段记录。
+        log.warn("[检索] 人员实体探测失败，按未命中人员处理：{}", e.getClass().getSimpleName());
+      }
+    }
+
     // 2) FAQ 精确匹配（原文优先；原文未命中且归一化后不同时，再做一次归一化精确匹配）
     retrieveFaq(question, collected, result);
-
     // 3) 问题模板加权匹配
     retrieveTemplate(terms, collected, result);
 

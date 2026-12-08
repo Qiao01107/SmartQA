@@ -27,3 +27,7 @@ CREATE (a)-[:所属 {name: '所属'}]->(b);
 
 MATCH (a:Department {name: '计算机学院'}), (b:Major {name: '软件工程'})
 CREATE (a)-[:开设 {name: '开设'}]->(b);
+
+// 概念关系补充：软件工程 → 计算机学院（通用知识，可回答）
+MATCH (a:Major {name: '软件工程'}), (b:Department {name: '计算机学院'})
+CREATE (a)-[:所属 {name: '所属'}]->(b);
