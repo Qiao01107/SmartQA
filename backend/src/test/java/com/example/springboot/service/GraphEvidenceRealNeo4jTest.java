@@ -140,6 +140,31 @@ class GraphEvidenceRealNeo4jTest {
   }
 
   @Test
+  @DisplayName("G12 无「谁」字的入向问法：软件工程是哪个学院开设的 → 反向兜底命中")
+  void incomingWithoutQuestionWord() {
+    // 方向判断只认「谁 / 哪位」，这句问法不带这类词，首轮按出向查为空；
+    // 反向兜底应补出同一条真实三元组，且方向标记为入向。
+    List<Evidence> evidence = service.retrieve(List.of("开设", "软件工程"),
+        "软件工程是哪个学院开设的");
+
+    assertThat(evidence).hasSize(1);
+    Evidence first = evidence.get(0);
+    assertThat(first.getTriple().getDirection()).isEqualTo(GraphEvidenceService.DIRECTION_INCOMING);
+    assertThat(first.getTriple().getSubject()).isEqualTo("计算机学院");
+    assertThat(first.getTriple().getObject()).isEqualTo("软件工程");
+    assertThat(first.getContent()).isEqualTo("计算机学院开设软件工程");
+    // 兜底只换查询方向，来源标识仍须是库内真实关系实例。
+    assertThat(first.getSourceId()).startsWith("bid:3|rel:").endsWith("|bid:6");
+  }
+
+  @Test
+  @DisplayName("G13 反向兜底不放宽真实性：双向都无关系时仍返回空")
+  void fallbackKeepsEmptyWhenBothDirectionsEmpty() {
+    // 王五在库里没有一跳关系，正反两轮都应查不到，不能因为兜底就编出证据。
+    assertThat(service.retrieve(List.of("职称", "王五"), "王五的职称是什么")).isEmpty();
+  }
+
+  @Test
   @DisplayName("G11 全库一致性：每条真实关系的三元组都能被原样检回")
   void everyRealRelationIsRetrievable() {
     List<RelationRow> rows = loadAllRelations();

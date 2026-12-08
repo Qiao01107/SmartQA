@@ -160,19 +160,31 @@ public class GraphEvidenceService {
     Set<String> seen = new LinkedHashSet<>();
     try (Session session = driver.session()) {
       List<EntityNode> entities = resolveEntities(session, entityPhrases);
-      for (EntityNode entity : entities) {
-        if (evidence.size() >= MAX_RELATIONS) {
-          break;
-        }
-        int remaining = MAX_RELATIONS - evidence.size();
-        for (Evidence item : queryRelations(session, entity, relationWords, incoming, remaining)) {
-          if (seen.add(item.getSourceId())) {
-            evidence.add(item);
-          }
-        }
+      collect(session, entities, relationWords, incoming, evidence, seen);
+      if (evidence.isEmpty()) {
+        // 方向判断只认「谁 / 哪位」这类词，像「软件工程是哪个学院开设的」会漏判。
+        // 首轮为空时按相反方向再查一次兜底：证据仍是库中真实三元组，
+        // 只是方向可能不是提问者本意，不构成编造；两轮都空才返回空。
+        collect(session, entities, relationWords, !incoming, evidence, seen);
       }
     }
     return evidence;
+  }
+
+  /** 按指定方向查询各实体的一跳关系，结果去重后累加到 evidence。 */
+  private void collect(Session session, List<EntityNode> entities, List<String> relationWords,
+      boolean incoming, List<Evidence> evidence, Set<String> seen) {
+    for (EntityNode entity : entities) {
+      if (evidence.size() >= MAX_RELATIONS) {
+        return;
+      }
+      int remaining = MAX_RELATIONS - evidence.size();
+      for (Evidence item : queryRelations(session, entity, relationWords, incoming, remaining)) {
+        if (seen.add(item.getSourceId())) {
+          evidence.add(item);
+        }
+      }
+    }
   }
 
   /** 解析实体：候选短语按「长词优先」逐个尝试，同名多节点按度数消歧。 */
