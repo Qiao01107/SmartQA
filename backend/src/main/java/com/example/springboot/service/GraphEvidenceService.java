@@ -75,6 +75,28 @@ public class GraphEvidenceService {
   private static final int MAX_NAME_CANDIDATES = 5;
 
   /**
+   * 关系句式模板（按关系类型覆盖默认句式）。
+   *
+   * <p>默认句式 {@code 主语+的+关系+是+宾语} 只适合<b>名词性关系</b>（职称、所属），
+   * 动词性关系套用会得到「计算机学院的开设是软件工程」这种不通顺的表述，
+   * 因此对真实存在的动词性关系单独给出句式。
+   *
+   * <p><b>硬约束</b>：每条都必须对应图谱里<b>真实存在</b>的关系类型。
+   * 不预置库里没有的关系——那等于凭空虚构图谱结构。新增关系类型时，
+   * 若其语义是动词，在这里补一行即可；未登记的类型自动回落默认句式。
+   *
+   * <p>占位符一律用显式索引（{@code %1$s} 主语 / {@code %2$s} 关系 / {@code %3$s} 宾语），
+   * 不能用裸 {@code %s}：动词句式只需要主语和宾语，裸占位符会按顺序吃掉「关系」，
+   * 生成「计算机学院开设开设」这种错句。
+   */
+  private static final Map<String, String> RELATION_SENTENCE_TEMPLATES = Map.of(
+      // 真实关系：计算机学院-[开设]->软件工程
+      "开设", "%1$s开设%3$s");
+
+  /** 默认句式：名词性关系（张三的职称是教授 / 张三的所属是计算机学院）。 */
+  private static final String DEFAULT_SENTENCE_TEMPLATE = "%1$s的%2$s是%3$s";
+
+  /**
    * 实体候选查询：一次取回全部候选短语对应的节点，避免「一个短语一次往返」。
    *
    * <p>同名节点按「关系数降序、bid 升序」排序，第一行即消歧结果。
@@ -224,7 +246,7 @@ public class GraphEvidenceService {
       item.setSourceType(SOURCE_TYPE);
       item.setSourceId(buildSourceId(subjectBid, relationId, objectBid));
       // 内容只用真实三元组原文组织，不添加任何推断。
-      item.setContent(subject + "的" + relation + "是" + object);
+      item.setContent(buildContent(subject, relation, object));
       // 图谱没有「召回分数」这一概念；宁可留空，也不把相似度包装成正确率。
       item.setScore(null);
       item.setRetrievalMethod(RETRIEVAL_METHOD);
@@ -237,6 +259,19 @@ public class GraphEvidenceService {
       }
     }
     return list;
+  }
+
+  /**
+   * 用真实三元组组织证据文案。
+   *
+   * <p>只做句式选择，不添加任何推断：主语、关系、宾语都是库里的原值。
+   * 模板用显式索引占位符，因此三个参数始终按「主语、关系、宾语」顺序传入，
+   * 句式用不到「关系」时也不会错位。
+   */
+  private String buildContent(String subject, String relation, String object) {
+    String template = RELATION_SENTENCE_TEMPLATES.getOrDefault(relation,
+        DEFAULT_SENTENCE_TEMPLATE);
+    return String.format(template, subject, relation, object);
   }
 
   /**

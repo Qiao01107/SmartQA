@@ -75,6 +75,118 @@ class GraphEvidenceRealNeo4jTest {
   }
 
   @Test
+  @DisplayName("G3 同关系不同主体：李四的职称 → 副教授，不串张三的数据")
+  void sameRelationDifferentSubject() {
+    List<Evidence> evidence = service.retrieve(List.of("李四", "职称"), "李四的职称是什么");
+
+    assertThat(evidence).hasSize(1);
+    Evidence first = evidence.get(0);
+    assertThat(first.getContent()).isEqualTo("李四的职称是副教授");
+    assertThat(first.getSourceId()).startsWith("bid:4|rel:").endsWith("|bid:5");
+    assertThat(first.getTriple().getSubject()).isEqualTo("李四");
+    assertThat(first.getTriple().getSubjectBid()).isEqualTo(4L);
+    assertThat(first.getTriple().getObject()).isEqualTo("副教授");
+    assertThat(first.getTriple().getObjectBid()).isEqualTo(5L);
+    assertThat(first.getTriple().getRelation()).isEqualTo("职称");
+  }
+
+  @Test
+  @DisplayName("G8 出向所属：张三的所属 → 计算机学院（与 G2 入向互为对照）")
+  void outgoingBelonging() {
+    List<Evidence> evidence = service.retrieve(List.of("张三", "所属"), "张三的所属是什么");
+
+    assertThat(evidence).hasSize(1);
+    Evidence first = evidence.get(0);
+    assertThat(first.getContent()).isEqualTo("张三的所属是计算机学院");
+    assertThat(first.getSourceId()).startsWith("bid:1|rel:").endsWith("|bid:3");
+    assertThat(first.getTriple().getDirection()).isEqualTo(GraphEvidenceService.DIRECTION_OUTGOING);
+    assertThat(first.getTriple().getSubject()).isEqualTo("张三");
+    assertThat(first.getTriple().getObject()).isEqualTo("计算机学院");
+  }
+
+  @Test
+  @DisplayName("G9 第二跳主体：计算机学院开设什么 → 软件工程")
+  void secondEntityAsSubject() {
+    List<Evidence> evidence = service.retrieve(List.of("计算机学院", "开设"),
+        "计算机学院开设什么专业");
+
+    assertThat(evidence).hasSize(1);
+    Evidence first = evidence.get(0);
+    // 动词性关系走句式映射：不能说成「计算机学院的开设是软件工程」。
+    assertThat(first.getContent()).isEqualTo("计算机学院开设软件工程");
+    assertThat(first.getSourceId()).startsWith("bid:3|rel:").endsWith("|bid:6");
+    assertThat(first.getTriple().getDirection()).isEqualTo(GraphEvidenceService.DIRECTION_OUTGOING);
+    assertThat(first.getTriple().getSubject()).isEqualTo("计算机学院");
+    assertThat(first.getTriple().getRelation()).isEqualTo("开设");
+    assertThat(first.getTriple().getObject()).isEqualTo("软件工程");
+  }
+
+  @Test
+  @DisplayName("G10 入向开设：谁开设了软件工程 → 计算机学院")
+  void incomingTeaching() {
+    List<Evidence> evidence = service.retrieve(List.of("开设", "软件工程"),
+        "谁开设了软件工程");
+
+    assertThat(evidence).hasSize(1);
+    Evidence first = evidence.get(0);
+    assertThat(first.getTriple().getDirection()).isEqualTo(GraphEvidenceService.DIRECTION_INCOMING);
+    assertThat(first.getTriple().getSubject()).isEqualTo("计算机学院");
+    assertThat(first.getTriple().getSubjectBid()).isEqualTo(3L);
+    assertThat(first.getTriple().getRelation()).isEqualTo("开设");
+    assertThat(first.getTriple().getObject()).isEqualTo("软件工程");
+    assertThat(first.getTriple().getObjectBid()).isEqualTo(6L);
+    // 入向只改变查询起点，三元组主语仍是真实关系起点（计算机学院），不是被问的软件工程。
+    assertThat(first.getContent()).isEqualTo("计算机学院开设软件工程");
+  }
+
+  @Test
+  @DisplayName("G11 全库一致性：每条真实关系的三元组都能被原样检回")
+  void everyRealRelationIsRetrievable() {
+    List<RelationRow> rows = loadAllRelations();
+    assertThat(rows).as("种子图谱应至少有一条带 bid 的关系").isNotEmpty();
+
+    for (RelationRow row : rows) {
+      List<Evidence> evidence = service.retrieve(
+          List.of(row.subject(), row.relation()), row.subject() + "的" + row.relation() + "是什么");
+
+      assertThat(evidence)
+          .as("关系 %s-[%s]->%s 应能按实体+关系词检回", row.subject(), row.relation(), row.object())
+          .anySatisfy(item -> {
+            assertThat(item.getTriple().getSubject()).isEqualTo(row.subject());
+            assertThat(item.getTriple().getRelation()).isEqualTo(row.relation());
+            assertThat(item.getTriple().getObject()).isEqualTo(row.object());
+            // 来源标识必须由库内真实 bid 与 elementId 拼成，不能是占位值。
+            assertThat(item.getSourceId()).isEqualTo(
+                "bid:" + row.subjectBid() + "|rel:" + row.relationId() + "|bid:" + row.objectBid());
+          });
+    }
+  }
+
+  /** 直接读库内的真实关系，用于与检索结果逐条比对。 */
+  private List<RelationRow> loadAllRelations() {
+    try (var session = driver.session()) {
+      var result = session.run(
+          "MATCH (a)-[r]->(b) WHERE a.bid IS NOT NULL AND b.bid IS NOT NULL "
+              + "RETURN a.name AS subject, a.bid AS subjectBid, type(r) AS relation, "
+              + "elementId(r) AS relationId, b.name AS object, b.bid AS objectBid "
+              + "ORDER BY subjectBid, relation, objectBid");
+      List<RelationRow> rows = new java.util.ArrayList<>();
+      while (result.hasNext()) {
+        var record = result.next();
+        rows.add(new RelationRow(record.get("subject").asString(),
+            record.get("subjectBid").asLong(), record.get("relation").asString(),
+            record.get("relationId").asString(), record.get("object").asString(),
+            record.get("objectBid").asLong()));
+      }
+      return rows;
+    }
+  }
+
+  private record RelationRow(String subject, long subjectBid, String relation, String relationId,
+                             String object, long objectBid) {
+  }
+
+  @Test
   @DisplayName("G4 不存在实体：王五的职称 → 空来源，不借用张三的数据")
   void unknownEntityReturnsEmpty() {
     assertThat(service.retrieve(List.of("王五", "职称"), "王五的职称是什么")).isEmpty();
