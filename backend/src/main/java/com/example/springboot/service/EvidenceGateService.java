@@ -31,7 +31,9 @@ import org.springframework.stereotype.Service;
  *       属于系统故障，不能表述成「知识库没有」；</li>
  *   <li><b>存在相互矛盾证据</b> → {@link EvidenceDecision#INSUFFICIENT}。同一主语+关系出现
  *       不同结论时，生成模型很可能「挑一个说出来」，等于用模型掩盖数据冲突，因此禁止生成；</li>
- *   <li><b>有效证据 ≥ {@value #MIN_ACCEPTED_EVIDENCE} 条</b> → {@link EvidenceDecision#GENERATE}；</li>
+ *   <li><b>有效证据 ≥ {@value #MIN_ACCEPTED_EVIDENCE} 条</b> → {@link EvidenceDecision#GENERATE}；
+ *       其中「模板命中」单独放宽为 1 条（模板命中即找到标准问法的人工答案，无需交叉校核），
+ *       否则模板不再写直答后，这类问题会从「有答案」直接退化成「证据不足」；</li>
  *   <li>其余情况 → {@link EvidenceDecision#INSUFFICIENT}。</li>
  * </ol>
  *
@@ -162,7 +164,7 @@ public class EvidenceGateService {
     }
 
     // 4) 证据充分且没有完整答案：允许基于证据生成。
-    if (filtered.accepted.size() >= MIN_ACCEPTED_EVIDENCE) {
+    if (filtered.accepted.size() >= requiredEvidenceCount(filtered.accepted)) {
       assessment.setDecision(EvidenceDecision.GENERATE);
       assessment.setSufficient(true);
       assessment.setReason(REASON_SUFFICIENT_EVIDENCE);
@@ -177,6 +179,25 @@ public class EvidenceGateService {
     assessment.setDetail(raw.isEmpty() ? "本次检索没有任何证据"
         : "有效证据不足（" + filtered.accepted.size() + " 条），不生成确定事实");
     return assessment;
+  }
+
+  /**
+   * 生成一轮回答所需的最少有效证据条数。
+   *
+   * <p>默认 {@value #MIN_ACCEPTED_EVIDENCE} 条：单条证据无法交叉校核模型输出。
+   * 例外是<b>模板命中</b>——模板命中的语义是「已定位到该问题的标准问法及其人工维护的答案」，
+   * 与 FAQ 属于同一类权威依据，本身即为完整答案，不需要交叉校核。
+   * 若不放开这一条，模板不再写 directAnswer 之后（见 {@code RetrievalService#retrieveTemplate}），
+   * 「计算机由什么组成」这类只有模板命中的问题会从「有答案」直接退化成「证据不足」。
+   */
+  private int requiredEvidenceCount(List<Evidence> accepted) {
+    for (Evidence evidence : accepted) {
+      if (evidence != null
+          && RetrievalService.SOURCE_TEMPLATE.equals(evidence.getSourceType())) {
+        return 1;
+      }
+    }
+    return MIN_ACCEPTED_EVIDENCE;
   }
 
   /**

@@ -43,12 +43,14 @@ import org.springframework.stereotype.Service;
  *   <li>生成分支额外做 {@link GeneratedAnswerValidator} 真实性校验后才允许返回。</li>
  * </ol>
  *
- * <p>判定规则（分支顺序即短路顺序，与第二阶段一致）：
+ * <p>判定规则（分支顺序即短路顺序）：
  * <ul>
- *   <li>有可靠标准答案（FAQ 精确 / 模板命中 / 图谱三元组）→ SUCCESS + DIRECT，<b>不调用模型</b>；</li>
+ *   <li>有可靠标准答案（FAQ 精确命中 / 图谱三元组）→ SUCCESS + DIRECT，<b>不调用模型</b>；
+ *       模板命中不在此列——模板只证明「词覆盖相近」，答案是证据而非直答，见检索层说明；</li>
  *   <li>有来源失败且没有答案 → ERROR（不把故障说成「知识库没答案」）；</li>
- *   <li>无直接答案但证据充分 → 生成分支：模型未启用时返回 {@code LLM_DISABLED}，
- *       启用时调用 {@link ModelClient} 并校验结果；</li>
+ *   <li>无直接答案但证据充分 → 生成分支：模型未启用/未就绪时按降级语义作答
+ *       （明确提示模型不可用 + 仍给出知识库原文，图谱优先），启用时调用
+ *       {@link ModelClient} 并校验结果；</li>
  *   <li>无直接答案且证据不足（含证据矛盾）→ INSUFFICIENT，<b>不调用模型</b>。</li>
  * </ul>
  *
@@ -56,9 +58,9 @@ import org.springframework.stereotype.Service;
  * 多轮上下文改写（由 {@code ConversationService} / {@code ContextResolver} 承担）、
  * 真实供应商协议适配（由 {@code ModelClient} 实现承担）。
  *
- * <p>降级语义（M4）：模型调用失败但本地已有可用证据时，返回
+ * <p>降级语义（M4）：模型不可用（调用失败、输出被拒、未启用、未就绪）但本地已有可用证据时，返回
  * {@code AnswerMode.FALLBACK} + {@code ResultType.FALLBACK} + {@code degraded=true}，
- * 正文以固定前缀标注「模型生成暂不可用，以下为知识库原文，未做推断」，
+ * 正文以固定前缀标注「模型生成暂不可用，以下为知识库原文，未做推断」，正文优先取图谱三元组，
  * <b>绝不</b>把降级结果标成 {@code GENERATED}。
  */
 @Service
@@ -342,8 +344,13 @@ public class QaService {
    */
   private QaResponse fallback(String requestId, RetrievalResult retrieved, List<Evidence> accepted,
       String detail) {
+    return fallback(requestId, retrieved, accepted, detail, null);
+  }
+
+  private QaResponse fallback(String requestId, RetrievalResult retrieved, List<Evidence> accepted,
+      String detail, String errorCode) {
     StringBuilder builder = new StringBuilder(FALLBACK_PREFIX);
-    for (Evidence evidence : accepted) {
+    for (Evidence evidence : graphFirst(accepted)) {
       if (evidence.getContent() == null || evidence.getContent().isBlank()) {
         continue;
       }
@@ -368,9 +375,35 @@ public class QaService {
     response.setSources(retrieved.getSources());
     response.setDegraded(true);
     response.setDegradedSources(String.join(",", retrieved.failedSourceTypes()));
+    // 降级原因码：调用方（含前端）可据此区分「模型未启用」与「模型调用失败」，
+    // 但状态仍是 SUCCESS + FALLBACK + degraded，不会被误读成正常生成结果。
+    response.setErrorCode(errorCode);
     response.setMessage("模型生成不可用（" + detail + "），已回退为知识库原文，未做任何推断");
     log.info("[问答] 已降级回退，requestId={}，证据 {} 条", requestId, accepted.size());
     return response;
+  }
+
+  /**
+   * 兜底作答时的证据顺序：图谱三元组优先。
+   *
+   * <p>降级答案的定义是「知识库原文、不做推断」，而图谱三元组是其中形态最接近直接结论的一种
+   * （「计算机学院的开设是软件工程」）。因此只要有图谱证据就只用图谱证据作答；
+   * 没有图谱证据时才退回 FAQ / 模板原文，避免降级成一句没有内容的提示。
+   */
+  private List<Evidence> graphFirst(List<Evidence> accepted) {
+    List<Evidence> graph = new ArrayList<>();
+    List<Evidence> others = new ArrayList<>();
+    for (Evidence evidence : accepted) {
+      if (evidence == null) {
+        continue;
+      }
+      if (RetrievalService.SOURCE_GRAPH.equals(evidence.getSourceType())) {
+        graph.add(evidence);
+      } else {
+        others.add(evidence);
+      }
+    }
+    return graph.isEmpty() ? others : graph;
   }
 
   private QaResponse generated(String requestId, RetrievalResult retrieved, ModelResult result) {
@@ -395,13 +428,24 @@ public class QaService {
   }
 
   /**
-   * 模型未启用：明确告知，不降级成「知识库没有」，也不用 Mock 冒充。
+   * 模型不具备生成能力（未启用 / 未就绪）：<b>明确告知，并照样给出答案</b>。
    *
-   * <p>HTTP 仍为 200：请求被正确处理，只是配置态上不具备生成能力；
-   * 主状态为 ERROR（无法产出可靠答案），并用稳定错误码 {@code LLM_DISABLED} 区分原因。
+   * <p>语义：只要本轮已通过门禁拿到可用证据，就不能让用户「只看到一句模型未启用」而拿不到任何内容。
+   * 此时按 M4 的降级语义作答——{@code SUCCESS + FALLBACK + degraded=true}，
+   * 正文是知识库原文（图谱优先），前缀与 {@code errorCode=LLM_DISABLED} 同时标明这不是模型生成的结果。
+   *
+   * <p>没有任何可用证据时不走这里（证据门禁会判为证据不足），因此不会凭空造答案。
    */
   private QaResponse llmDisabled(String requestId, RetrievalResult retrieved,
       List<Evidence> accepted, String message) {
+    if (!accepted.isEmpty()) {
+      log.info("[问答] 模型不可用，按降级语义作答，requestId={}，证据 {} 条", requestId,
+          accepted.size());
+      QaResponse response = fallback(requestId, retrieved, accepted, message, ERROR_LLM_DISABLED);
+      // 显式标注模型处于禁用态：降级结果不得被误认为由某个模型生成。
+      response.setModelMode(ModelMode.DISABLED.name());
+      return response;
+    }
     QaResponse response = base(requestId);
     response.setCode(200);
     response.setStatus(QaStatus.ERROR);

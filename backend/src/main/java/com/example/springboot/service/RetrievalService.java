@@ -123,7 +123,7 @@ public class RetrievalService {
 
     // 2) FAQ 精确匹配（原文优先；原文未命中且归一化后不同时，再做一次归一化精确匹配）
     retrieveFaq(question, collected, result);
-    // 3) 问题模板加权匹配
+    // 3) 问题模板加权匹配（只产出证据，不写 directAnswer，理由见 retrieveTemplate 内的说明）
     retrieveTemplate(terms, collected, result);
 
     // 4) 图谱一跳关系
@@ -139,7 +139,7 @@ public class RetrievalService {
     }
     result.setEvidence(finalEvidence);
 
-    // 6) 只有图谱证据时，用真实三元组原文组织 DIRECT 答案（不调用模型）
+    // 6) 没有 FAQ 直答且有图谱证据时，用真实三元组原文组织 DIRECT 答案（不调用模型）
     if (!result.hasDirectAnswer()) {
       String graphAnswer = composeGraphAnswer(finalEvidence);
       if (graphAnswer != null) {
@@ -213,6 +213,13 @@ public class RetrievalService {
     return null;
   }
 
+  /**
+   * 模板加权匹配：<b>只召回证据，从不写 directAnswer</b>。
+   *
+   * <p>语义边界：模板命中意味着「用户问法与某条标准问法词覆盖相近」，不等于「问的是同一件事」。
+   * 因此命中结果交给上层（证据门禁 → 生成/降级）使用，不参与「谁先占到直答」的竞争。
+   * 需要直接给出答案的场合由 FAQ 精确命中与图谱三元组承担。
+   */
   private void retrieveTemplate(List<String> terms, List<Evidence> collected,
       RetrievalResult result) {
     if (terms.isEmpty()) {
@@ -254,10 +261,13 @@ public class RetrievalService {
 
       result.getSources().add(
           new RetrievalSource(SOURCE_TEMPLATE, SourceStatus.OK, 1, "命中问题模板"));
-      if (!result.hasDirectAnswer()) {
-        result.setDirectAnswer(evidence.getContent());
-        result.setAnswerSourceType(SOURCE_TEMPLATE);
-      }
+      // 模板命中只产出证据，不再抢占 directAnswer。
+      //
+      // 为什么：模板打分是「词权重累加」，只能证明用户问法与某条标准问法**词覆盖**相近，
+      // 不能证明问句意图相同。例如模板「软件_0.4#工程_0.4」会被「谁开设了软件工程」满分命中，
+      // 但它绑定的答案是「软件工程是什么」——一旦让它写 directAnswer，问题就被答成定义，
+      // 同一轮检索到的图谱三元组（计算机学院开设软件工程）永远进不了答案。
+      // 直答只保留给两种确定性更高的来源：FAQ 精确命中（问句完全相同）与图谱三元组。
     } catch (RuntimeException e) {
       log.warn("[检索] 模板查询失败：{}", e.getClass().getSimpleName());
       result.getSources().add(RetrievalSource.failed(SOURCE_TEMPLATE, "问题模板查询失败"));

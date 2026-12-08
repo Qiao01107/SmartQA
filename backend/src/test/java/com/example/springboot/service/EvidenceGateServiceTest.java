@@ -83,17 +83,34 @@ class EvidenceGateServiceTest {
   }
 
   @Test
-  @DisplayName("模板命中：同样判为 DIRECT（沿用第二阶段规则）")
-  void templateHitIsDirect() {
+  @DisplayName("模板命中（不再写直答）：单条模板证据即可生成，不因 2 条门槛退化成证据不足")
+  void templateEvidenceAloneIsEnoughToGenerate() {
     RetrievalResult retrieved = result(
         List.of(template("EV-2", "11#a3f0", "由硬件和软件组成", 0.7d)),
-        "由硬件和软件组成", RetrievalService.SOURCE_TEMPLATE,
+        null, null,
         new RetrievalSource(RetrievalService.SOURCE_TEMPLATE, SourceStatus.OK, 1, "命中问题模板"));
 
     EvidenceAssessment assessment = gate.assess(retrieved);
 
-    assertThat(assessment.getDecision()).isEqualTo(EvidenceDecision.DIRECT);
-    assertThat(assessment.getReason()).isEqualTo(EvidenceGateService.REASON_DIRECT_STANDARD_ANSWER);
+    assertThat(retrieved.hasDirectAnswer()).isFalse();
+    assertThat(assessment.getDecision()).isEqualTo(EvidenceDecision.GENERATE);
+    assertThat(assessment.isSufficient()).isTrue();
+    assertThat(assessment.getReason()).isEqualTo(EvidenceGateService.REASON_SUFFICIENT_EVIDENCE);
+    assertThat(assessment.getAcceptedEvidenceIds()).containsExactly("EV-2");
+  }
+
+  @Test
+  @DisplayName("只有图谱证据且无直答：仍维持 2 条门槛（模板放宽不外溢到图谱）")
+  void singleGraphEvidenceStillNeedsTwo() {
+    RetrievalResult retrieved = result(
+        List.of(graph("EV-2G", "bid:1|rel:5:x:0|bid:2", "张三的职称是教授", "(张三)-[职称]->(教授)")),
+        null, null,
+        new RetrievalSource(RetrievalService.SOURCE_GRAPH, SourceStatus.OK, 1, "命中图谱关系"));
+
+    EvidenceAssessment assessment = gate.assess(retrieved);
+
+    assertThat(assessment.getDecision()).isEqualTo(EvidenceDecision.INSUFFICIENT);
+    assertThat(assessment.getReason()).isEqualTo(EvidenceGateService.REASON_NOT_ENOUGH_EVIDENCE);
   }
 
   @Test

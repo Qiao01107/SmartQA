@@ -115,7 +115,7 @@ class GeneratePathControlledEvidenceTest {
   }
 
   @Test
-  @DisplayName("同一受控证据在模型关闭时返回 LLM_DISABLED，而不是伪装成知识不足")
+  @DisplayName("同一受控证据在模型关闭时标 LLM_DISABLED 并降级作答，而不是伪装成知识不足")
   void controlledEvidenceWithoutModelIsLlmDisabled() {
     properties.setEnabled(false);
     when(retrievalService.retrieve(anyString())).thenReturn(controlledEvidence());
@@ -123,9 +123,14 @@ class GeneratePathControlledEvidenceTest {
     QaResponse response = service().ask(
         new QaRequest(QUESTION, "req-controlled-2", false, null), USER);
 
-    assertThat(response.getStatus()).isEqualTo(QaStatus.ERROR);
     assertThat(response.getErrorCode()).isEqualTo(QaService.ERROR_LLM_DISABLED);
-    assertThat(response.getAnswerMode()).isNull();
+    // 答案照样给出，但明确是降级结果：标 FALLBACK + degraded，正文是证据原文。
+    assertThat(response.getStatus()).isEqualTo(QaStatus.SUCCESS);
+    assertThat(response.getAnswerMode()).isEqualTo(AnswerMode.FALLBACK);
+    assertThat(response.getResultType()).isEqualTo(ResultType.FALLBACK);
+    assertThat(response.isDegraded()).isTrue();
+    assertThat(response.getAnswer()).startsWith(QaService.FALLBACK_PREFIX);
+    assertThat(response.getAnswer()).contains("硬件系统");
     // 证据仍然返回给调用方，便于确认「不是没有知识，而是不能生成」。
     assertThat(response.getEvidence()).hasSize(2);
   }

@@ -156,8 +156,8 @@ class RetrievalServiceTest {
   }
 
   @Test
-  @DisplayName("模板正常命中：返回有 threshold 判断的 DIRECT 答案与模板快照")
-  void templateHitProducesDirectAnswerWithSnapshot() {
+  @DisplayName("模板正常命中：只产出证据，不写 directAnswer（模板不得抢占直答）")
+  void templateHitProducesEvidenceWithoutDirectAnswer() {
     terms("计算机", "组成");
     when(weChatReplyMapper.findActiveTemplates(anyInt()))
         .thenReturn(List.of(template(11, "计算机_0.4#组成_0.3")));
@@ -166,13 +166,39 @@ class RetrievalServiceTest {
 
     RetrievalResult result = retrievalService.retrieve(QUESTION);
 
-    assertThat(result.hasDirectAnswer()).isTrue();
-    assertThat(result.getAnswerSourceType()).isEqualTo(RetrievalService.SOURCE_TEMPLATE);
+    // 模板命中只证明「词覆盖相近」，答案交给上层生成/降级使用，不再独占 directAnswer。
+    assertThat(result.hasDirectAnswer()).isFalse();
+    assertThat(result.getAnswerSourceType()).isNull();
+    assertThat(source(result, RetrievalService.SOURCE_TEMPLATE).getStatus())
+        .isEqualTo(SourceStatus.OK);
+
     Evidence evidence = result.getEvidence().get(0);
+    assertThat(evidence.getSourceType()).isEqualTo(RetrievalService.SOURCE_TEMPLATE);
     assertThat(evidence.getSourceSnapshot()).isEqualTo("计算机_0.4#组成_0.3");
     // 模板没有独立主键：用「真实 question.id + 模板内容指纹」定位，不能编造主键。
     assertThat(evidence.getSourceId()).startsWith("11#").isNotEqualTo("11");
     assertThat(evidence.getScore()).isCloseTo(0.7d, within(1e-9));
+  }
+
+  @Test
+  @DisplayName("模板与图谱同时命中：直答由图谱承担，模板答案只作为证据保留")
+  void graphAnswerWinsOverTemplateWhenBothHit() {
+    terms("软件工程", "开设");
+    when(weChatReplyMapper.findActiveTemplates(anyInt()))
+        .thenReturn(List.of(template(2, "软件_0.4#工程_0.4")));
+    when(weChatReplyMapper.findActiveQuestionById(2))
+        .thenReturn(question(2, "什么是软件工程", "软件工程是一门学科", "1"));
+    when(graphEvidenceService.retrieve(anyList(), anyString())).thenReturn(
+        List.of(graphEvidence("bid:3|rel:5:abc:3|bid:6", "计算机学院的开设是软件工程")));
+
+    RetrievalResult result = retrievalService.retrieve("谁开设了软件工程");
+
+    assertThat(result.hasDirectAnswer()).isTrue();
+    assertThat(result.getAnswerSourceType()).isEqualTo(RetrievalService.SOURCE_GRAPH);
+    assertThat(result.getDirectAnswer()).isEqualTo("计算机学院的开设是软件工程");
+    // 模板证据仍然保留，可解释性不受影响。
+    assertThat(result.getEvidence()).extracting(Evidence::getSourceType)
+        .contains(RetrievalService.SOURCE_TEMPLATE, RetrievalService.SOURCE_GRAPH);
   }
 
   @Test

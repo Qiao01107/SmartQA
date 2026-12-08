@@ -38,7 +38,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
  * <p>重点验证四件事：
  * <ol>
  *   <li>只有「无直接答案 + 证据充分 + 模型启用」才允许调用模型，其余分支一次都不能调；</li>
- *   <li>模型关闭时返回明确的 {@code LLM_DISABLED}，而不是知识不足或假装成功；</li>
+ *   <li>模型关闭/未就绪时明确标注 {@code LLM_DISABLED}，并按降级语义给出知识库原文，
+ *       既不谎称知识不足，也不冒充生成结果；</li>
  *   <li>模型失败、空响应、伪造引用、未使用引用一律不得变成 SUCCESS + GENERATED；</li>
  *   <li>生成成功时返回的证据必须是本次检索中真实存在、且被模型实际引用的那几条。</li>
  * </ol>
@@ -193,7 +194,7 @@ class QaServiceGenerationTest {
   }
 
   @Test
-  @DisplayName("模型未启用：返回 LLM_DISABLED，答案为空但不谎称知识不足")
+  @DisplayName("模型未启用：提示模型不可用，同时用知识库原文（图谱优先）降级作答")
   void llmDisabledReturnsExplicitStatus() {
     properties.setEnabled(false);
     ModelClient probe = mock(ModelClient.class);
@@ -203,9 +204,15 @@ class QaServiceGenerationTest {
     QaResponse response = service().ask(request(), USER);
 
     assertThat(response.getCode()).isEqualTo(200);
-    assertThat(response.getStatus()).isEqualTo(QaStatus.ERROR);
+    // 不再只丢一句「模型未启用」：按 M4 降级语义作答，用户仍能拿到知识库原文。
+    assertThat(response.getStatus()).isEqualTo(QaStatus.SUCCESS);
+    assertThat(response.getAnswerMode()).isEqualTo(AnswerMode.FALLBACK);
+    assertThat(response.getResultType()).isEqualTo(ResultType.FALLBACK);
+    assertThat(response.isDegraded()).isTrue();
     assertThat(response.getErrorCode()).isEqualTo(QaService.ERROR_LLM_DISABLED);
-    assertThat(response.getAnswer()).isNull();
+    assertThat(response.getAnswer()).startsWith(QaService.FALLBACK_PREFIX);
+    assertThat(response.getAnswer()).contains("张三的职称是教授");
+    assertThat(response.getMessage()).contains("模型生成不可用");
     assertThat(response.getModelMode()).isEqualTo(ModelMode.DISABLED.name());
     // 证据仍然返回给用户，便于前端提示「有资料但无法生成」。
     assertThat(response.getEvidence()).hasSize(2);
@@ -379,7 +386,7 @@ class QaServiceGenerationTest {
   }
 
   @Test
-  @DisplayName("模型不可用时不静默切换：DISABLED 结果按 LLM_DISABLED 表达")
+  @DisplayName("模型不可用时不静默切换：标 DISABLED 降级作答，绝不用 Mock 顶替")
   void disabledResultIsNotTreatedAsMock() {
     properties.setEnabled(true);
     modelClient = new ModelClient() {
@@ -394,6 +401,10 @@ class QaServiceGenerationTest {
 
     assertThat(response.getErrorCode()).isEqualTo(QaService.ERROR_LLM_DISABLED);
     assertThat(response.getModelMode()).isEqualTo("DISABLED");
-    assertThat(response.getAnswer()).isNull();
+    // 降级作答：内容来自证据原文，且明确标记 degraded，不会被当成模型生成结果。
+    assertThat(response.getAnswerMode()).isEqualTo(AnswerMode.FALLBACK);
+    assertThat(response.isDegraded()).isTrue();
+    assertThat(response.getAnswer()).startsWith(QaService.FALLBACK_PREFIX);
+    assertThat(response.getEvidence()).hasSize(2);
   }
 }

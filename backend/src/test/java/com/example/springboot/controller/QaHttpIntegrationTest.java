@@ -106,6 +106,22 @@ class QaHttpIntegrationTest {
   }
 
   @Test
+  @DisplayName("模板与图谱同时命中：答案取图谱关系，模板只作证据（原「谁开设了软件工程」联调问题）")
+  void templateDoesNotPreemptGraphAnswer() throws Exception {
+    mockMvc.perform(post("/qa/ask").header("Authorization", bearer(USER_A))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"question\":\"谁开设了软件工程\",\"requestId\":\"http-template-graph\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("SUCCESS"))
+        // 直答来自图谱三元组，不再是模板绑定的「软件工程是一门…学科」。
+        .andExpect(jsonPath("$.answerMode").value("DIRECT"))
+        .andExpect(jsonPath("$.answer").value("计算机学院的开设是软件工程"))
+        // 模板命中不会被丢掉，仍然作为证据返回，可解释性不受影响。
+        .andExpect(jsonPath("$.evidence[*].sourceType",
+            org.hamcrest.Matchers.hasItems("TEMPLATE", "GRAPH")));
+  }
+
+  @Test
   @DisplayName("跨用户声明：请求体 userId 与令牌不一致 → 403")
   void crossUserClaimIsForbidden() throws Exception {
     mockMvc.perform(post("/qa/ask").header("Authorization", bearer(USER_A))
@@ -146,7 +162,11 @@ class QaHttpIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.rewriteApplied").value(true))
         .andExpect(jsonPath("$.resolvedQuestion").value(org.hamcrest.Matchers.containsString("计算机")))
-        .andExpect(jsonPath("$.answer").value("计算机由硬件系统和软件系统组成"));
+        // 归因问题只命中模板（无 FAQ 精确、无图谱关系）：模板不再抢直答，
+        // 因此这是「模板证据 + 生成/降级」的路径，正文仍是知识库原文，可能带降级前缀。
+        .andExpect(jsonPath("$.status").value("SUCCESS"))
+        .andExpect(jsonPath("$.answer")
+            .value(org.hamcrest.Matchers.containsString("计算机由硬件系统和软件系统组成")));
 
     // 历史
     mockMvc.perform(get("/qa/session/" + sessionId + "/messages")
