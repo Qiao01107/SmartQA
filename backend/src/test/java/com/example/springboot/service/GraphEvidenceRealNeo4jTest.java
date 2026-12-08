@@ -56,6 +56,8 @@ class GraphEvidenceRealNeo4jTest {
     Evidence first = evidence.get(0);
     assertThat(first.getContent()).isEqualTo("张三的职称是教授");
     assertThat(first.getSourceId()).startsWith("bid:1|rel:").endsWith("|bid:2");
+    // 与统一检索链路派生规则一致：调试接口与 /qa/ask 对同一枚三元组必须给出同一个 ID。
+    assertThat(first.getEvidenceId()).startsWith("EV-");
     assertThat(first.getTriple().getDirection()).isEqualTo(GraphEvidenceService.DIRECTION_OUTGOING);
     assertThat(first.getTriple().getRelation()).isEqualTo("职称");
     assertThat(first.getTriple().getSubjectBid()).isEqualTo(1L);

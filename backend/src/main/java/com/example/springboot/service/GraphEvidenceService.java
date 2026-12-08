@@ -4,6 +4,9 @@ import static org.neo4j.driver.Values.parameters;
 
 import com.example.springboot.dto.Evidence;
 import com.example.springboot.dto.GraphTriple;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -95,6 +98,9 @@ public class GraphEvidenceService {
 
   /** 默认句式：名词性关系（张三的职称是教授 / 张三的所属是计算机学院）。 */
   private static final String DEFAULT_SENTENCE_TEMPLATE = "%1$s的%2$s是%3$s";
+
+  /** 响应内证据标识前缀，与统一检索链路保持一致。 */
+  private static final String EVIDENCE_ID_PREFIX = "EV-";
 
   /**
    * 实体候选查询：一次取回全部候选短语对应的节点，避免「一个短语一次往返」。
@@ -265,6 +271,7 @@ public class GraphEvidenceService {
       item.setSourceVersion(null);
       item.setSourceSnapshot("(" + subject + ")-[" + relation + "]->(" + object + ")");
       item.setTriple(triple);
+      item.setEvidenceId(buildEvidenceId(item));
       list.add(item);
       if (list.size() >= cap) {
         break;
@@ -313,6 +320,40 @@ public class GraphEvidenceService {
         + (relationId != null ? "rel:" + relationId : "rel:unknown")
         + '|'
         + (objectBid != null ? "bid:" + objectBid : "node:unknown");
+  }
+
+  /**
+   * 生成响应内证据标识。
+   *
+   * <p>派生规则与统一检索链路（{@code RetrievalService}）完全一致，种子同为
+   * {@code 来源类型|来源标识|证据原文}，取 SHA-256 前 8 字节的十六进制。
+   * 之所以在这里就要算出来：主链路的补值逻辑是「为空才补」，一旦本类产出的证据
+   * 不带 ID，两条路径对同一枚三元组就会给出不同标识，前端按 evidenceId 跟踪证据时
+   * 会出现对不上的情况（调试接口尤其明显）。
+   *
+   * <p>{@code evidenceId} 只是<b>单次响应内</b>的稳定标识，用于前端去重与定位，
+   * 不是业务主键，也不承担跨轮次的稳定性承诺。
+   */
+  private String buildEvidenceId(Evidence evidence) {
+    String seed = evidence.getSourceType() + "|" + evidence.getSourceId() + "|"
+        + evidence.getContent();
+    return EVIDENCE_ID_PREFIX + shortHash(seed);
+  }
+
+  private static String shortHash(String text) {
+    String safe = text == null ? "" : text;
+    try {
+      MessageDigest digest = MessageDigest.getInstance("SHA-256");
+      byte[] bytes = digest.digest(safe.getBytes(StandardCharsets.UTF_8));
+      StringBuilder builder = new StringBuilder(16);
+      for (int i = 0; i < 8; i++) {
+        builder.append(String.format("%02x", bytes[i]));
+      }
+      return builder.toString();
+    } catch (NoSuchAlgorithmException e) {
+      // JDK 必然支持 SHA-256；退化为内容哈希仅用于保证 ID 可用。
+      return Integer.toUnsignedString(safe.hashCode(), 16);
+    }
   }
 
   private List<String> distinct(List<String> terms) {
