@@ -1,11 +1,30 @@
 package com.example.springboot.dto;
 
+import com.example.springboot.entity.QaSession;
 import java.time.LocalDateTime;
 
 /**
  * 会话视图（M2）：对外返回的会话信息，不含任何其他用户数据。
  */
 public class QaSessionView {
+
+  /** 实体 → 视图的唯一转换入口，避免控制器与服务层各写一份、日后漂移。 */
+  public static QaSessionView of(QaSession session) {
+    if (session == null) {
+      return null;
+    }
+    QaSessionView view = new QaSessionView();
+    view.setSessionId(session.getSessionId());
+    view.setStatus(session.getStatus());
+    view.setTitle(session.getTitle());
+    view.setTurnCount(session.getTurnCount());
+    view.setContextEpoch(session.getContextEpoch());
+    view.setCreatedAt(session.getCreatedAt());
+    view.setLastActiveAt(session.getLastActiveAt());
+    view.setContextResetAt(session.getContextResetAt());
+    view.setClosedAt(session.getClosedAt());
+    return view;
+  }
 
   private String sessionId;
   private String status;

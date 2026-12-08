@@ -4,12 +4,26 @@
 // M8 修正：智能问答不再是一个独立聊天业务，而是本页原有问答能力的升级。
 // 文字与语音提问统一走 POST /qa/ask（带 sessionId / requestId / isVoice），
 // 会话、上下文、历史、证据、降级提示都在这一页内完成；视觉沿用原有气泡与输入栏。
-const { baseUrl } = require('../../utils/config.js');
+const { baseUrl, XUNFEI_APP_ID } = require('../../utils/config.js');
 const { request } = require('../../utils/request.js');
 const qa = require('../../utils/qa.js');
 
 const app = getApp();
 const recorderManager = wx.getRecorderManager();
+
+/** 语音 socket 发送的安全包装：连接已关闭时 send 会抛错，不能让它中断录音回调。 */
+function socketSend(payload) {
+    if (!wxst) {
+        return false;
+    }
+    try {
+        wxst.send(payload);
+        return true;
+    } catch (e) {
+        console.log('语音识别发送失败', e);
+        return false;
+    }
+}
 
 // 讯飞语音识别参数，保持与改造前一致。
 const searchoptions = {
@@ -36,6 +50,8 @@ Page({
         currentSessionTitle: '',
         messages: [],
         loading: true,
+        loadingEarlier: false,
+        hasMore: false,
         sending: false,
         notice: '',
         noticeType: '',
@@ -67,6 +83,35 @@ Page({
             var target = app.globalData.pendingSessionId;
             app.globalData.pendingSessionId = null;
             this.openSessionById(target);
+        }
+    },
+
+    /** 离开页面时释放录音与 socket，避免后台仍占用麦克风/连接。 */
+    onUnload: function () {
+        try {
+            recorderManager.stop();
+        } catch (e) {
+            console.log('停止录音失败', e);
+        }
+        if (wxst) {
+            try {
+                wxst.close();
+            } catch (e) {
+                console.log('关闭语音连接失败', e);
+            }
+            wxst = null;
+        }
+        if (wx.offSocketMessage) {
+            wx.offSocketMessage();
+        }
+        if (wx.offSocketClose) {
+            wx.offSocketClose();
+        }
+        if (wx.offSocketError) {
+            wx.offSocketError();
+        }
+        if (wx.offSocketOpen) {
+            wx.offSocketOpen();
         }
     },
 
@@ -279,20 +324,21 @@ Page({
 
     loadMessages: function (sessionId) {
         if (!sessionId) {
-            this.setData({ messages: [] });
+            this.setData({ messages: [], hasMore: false });
             return;
         }
         var that = this;
+        var limit = qa.DEFAULT_MESSAGE_LIMIT;
         // 会话切换很快时，旧请求可能后返回；用序号丢弃过期响应，避免上下文串到别的会话。
         var seq = (this._msgSeq || 0) + 1;
         this._msgSeq = seq;
-        qa.fetchMessages(sessionId, qa.DEFAULT_MESSAGE_LIMIT, function (err, list) {
+        qa.fetchMessages(sessionId, limit, function (err, list) {
             if (seq !== that._msgSeq) {
                 return;
             }
             if (err) {
                 that.setData({
-                    notice: qa.isAuthExpired(err) ? '' : '历史消息加载失败',
+                    notice: qa.isAuthExpired(err) ? '' : (err.message || '历史消息加载失败'),
                     noticeType: qa.isAuthExpired(err) ? '' : 'error'
                 });
                 return;
@@ -302,10 +348,49 @@ Page({
                     return;
                 }
                 var messages = qa.decorateMessages(list, items || []);
-                that.setData({ messages: messages });
+                // 后端按正序返回；第一条即当前窗口最早的消息，作为「加载更早」的游标。
+                that._oldestMessageId = list.length ? list[0].messageId : null;
+                that.setData({
+                    messages: messages,
+                    hasMore: list.length >= limit
+                });
                 that.scrollToBottom(messages.length);
             });
         });
+    },
+
+    /** 加载更早的消息（游标分页），不打断当前阅读位置之外的逻辑。 */
+    loadEarlier: function () {
+        var that = this;
+        var session = this.data.session;
+        if (!session || !this._oldestMessageId || this.data.loadingEarlier) {
+            return;
+        }
+        this.setData({ loadingEarlier: true });
+        qa.fetchMessagesBefore(session.sessionId, this._oldestMessageId,
+            qa.DEFAULT_MESSAGE_LIMIT, function (err, list) {
+                if (err) {
+                    that.setData({
+                        loadingEarlier: false,
+                        notice: qa.isAuthExpired(err) ? '' : (err.message || '更早的消息加载失败'),
+                        noticeType: qa.isAuthExpired(err) ? '' : 'error'
+                    });
+                    return;
+                }
+                if (!list.length) {
+                    that.setData({ loadingEarlier: false, hasMore: false });
+                    return;
+                }
+                qa.listCollectibles(function (cerr, items) {
+                    var older = qa.decorateMessages(list, items || []);
+                    that._oldestMessageId = list[0].messageId;
+                    that.setData({
+                        messages: older.concat(that.data.messages),
+                        hasMore: list.length >= qa.DEFAULT_MESSAGE_LIMIT,
+                        loadingEarlier: false
+                    });
+                });
+            });
     },
 
     /** 提交后先本地占位，避免用户盯着静止页面等答案。 */
@@ -336,6 +421,27 @@ Page({
             question: question,
             answer: ''
         });
+        this.setData({ messages: messages });
+        this.scrollToBottom(messages.length);
+    },
+
+    /**
+     * 用响应体就地替换「正在检索」占位，避免答完再拉整页历史。
+     *
+     * 后端响应已包含正文、证据、状态与 messageId，足够直接渲染；
+     * 弱网下少 2~3 个往返，落库稍慢时用户也能立刻看到答案。
+     */
+    renderAnswer: function (question, body) {
+        var messages = this.data.messages.slice();
+        // 移除本轮追加的两条 pending 占位（用户 + 助手）。
+        while (messages.length && messages[messages.length - 1].pending) {
+            messages.pop();
+        }
+        var turn = qa.decorateTurn(question, body);
+        messages = messages.concat(turn);
+        if (!this._oldestMessageId && body && body.messageId) {
+            this._oldestMessageId = body.messageId;
+        }
         this.setData({ messages: messages });
         this.scrollToBottom(messages.length);
     },
@@ -441,7 +547,12 @@ Page({
                         noticeType: 'error',
                         inputVal: isVoice ? '' : question
                     });
-                    that.loadMessages(session.sessionId);
+                    // 服务端已给出结构化响应（如 400/503）：能渲染就渲染，避免再拉一次历史。
+                    if (body.status) {
+                        that.renderAnswer(question, body);
+                    } else {
+                        that.loadMessages(session.sessionId);
+                    }
                     return;
                 }
 
@@ -451,8 +562,8 @@ Page({
                     notice: desc.notice,
                     noticeType: desc.noticeType
                 });
-                // 以服务端落库结果为准刷新：回答正文、证据、状态都来自同一次写入。
-                that.loadMessages(session.sessionId);
+                // 先用响应体就地渲染，再静默刷新会话轮数（不再重拉整页消息）。
+                that.renderAnswer(question, result.body);
                 that.refreshSession(session.sessionId);
                 if (isVoice) {
                     that.setData({ nowInput: 2, voiceResult: '' });
@@ -567,9 +678,7 @@ Page({
         recorderManager.onStart(function () {
             audioStatus = 0;
             iatResult = [];
-            if (wxst) {
-                wxst.send({ status: audioStatus });
-            }
+            socketSend({ status: audioStatus });
         });
         recorderManager.onError(function (res) {
             console.log('录音出错', res);
@@ -578,25 +687,23 @@ Page({
         recorderManager.onStop(function (res) {
             console.log('recorder stop', res);
             audioStatus = 2;
-            if (wxst) {
-                wxst.send({
-                    data: '{"data":{"status":2,"audio":"","format":"audio/L16;rate=8000","encoding":"raw"}}'
-                });
-            }
+            socketSend({
+                data: '{"data":{"status":2,"audio":"","format":"audio/L16;rate=8000","encoding":"raw"}}'
+            });
         });
         recorderManager.onFrameRecorded(function (res) {
-            var int16Arr = new Int8Array(res.frameBuffer);
-            var base64 = wx.arrayBufferToBase64(int16Arr);
             if (!wxst) {
                 return;
             }
+            var int16Arr = new Int8Array(res.frameBuffer);
+            var base64 = wx.arrayBufferToBase64(int16Arr);
             if (audioStatus === 0) {
                 audioStatus = 1;
-                wxst.send({
-                    data: '{"common":{"app_id":"f78aa034"},"business":{"language":"zh_cn","domain":"iat","accent":"mandarin","dwa":"wpgs","vad_eos":1000},"data":{"status":0,"format":"audio/L16;rate=8000","encoding":"raw","audio":"' + base64 + '"}}'
+                socketSend({
+                    data: '{"common":{"app_id":"' + XUNFEI_APP_ID + '"},"business":{"language":"zh_cn","domain":"iat","accent":"mandarin","dwa":"wpgs","vad_eos":1000},"data":{"status":0,"format":"audio/L16;rate=8000","encoding":"raw","audio":"' + base64 + '"}}'
                 });
             } else if (audioStatus === 1) {
-                wxst.send({
+                socketSend({
                     data: '{"data":{"status":1,"format":"audio/L16;rate=8000","encoding":"raw","audio":"' + base64 + '"}}'
                 });
             }
@@ -613,26 +720,39 @@ Page({
             wx.showToast({ title: 'websocket连接失败', icon: 'none', duration: 2000 });
         });
         wx.onSocketMessage(function (res) {
-            var data = JSON.parse(res.data);
-            if (data.code !== 0) {
-                console.log('语音识别错误 ' + data.code + ', ' + data.message);
+            // 识别结果是外部数据：JSON 损坏或字段缺失都不能让页面崩掉。
+            var data;
+            try {
+                data = JSON.parse(res.data);
+            } catch (e) {
+                console.log('语音识别返回非 JSON', e);
                 return;
             }
-            if (data.data.status === 2 && wxst) {
+            if (!data || data.code !== 0) {
+                console.log('语音识别错误 ' + (data && data.code) + ', ' + (data && data.message));
+                return;
+            }
+            var payload = data.data || {};
+            if (payload.status === 2 && wxst) {
                 // 全部返回完毕，关闭连接释放资源。
                 wxst.close();
             }
-            iatResult[data.data.result.sn] = data.data.result;
-            if (data.data.result.pgs === 'rpl') {
-                data.data.result.rg.forEach(function (i) {
+            var result = payload.result;
+            if (!result || !result.ws) {
+                // 只有状态帧（如 status=2）没有结果分片，属于正常结束。
+                return;
+            }
+            iatResult[result.sn] = result;
+            if (result.pgs === 'rpl' && Array.isArray(result.rg)) {
+                result.rg.forEach(function (i) {
                     iatResult[i] = null;
                 });
             }
             var str = '';
             iatResult.forEach(function (i) {
-                if (i != null) {
+                if (i != null && Array.isArray(i.ws)) {
                     i.ws.forEach(function (j) {
-                        j.cw.forEach(function (k) {
+                        (j.cw || []).forEach(function (k) {
                             str += k.w;
                         });
                     });
@@ -641,7 +761,12 @@ Page({
             that.setData({ searchKey: str });
         });
         wx.onSocketClose(function () {
-            recorderManager.stop();
+            try {
+                recorderManager.stop();
+            } catch (e) {
+                console.log('停止录音失败', e);
+            }
+            wxst = null;
             var str = (that.data.searchKey || '').replace(/\s*/g, '');
             that.setData({ shows: false, voiceResult: str });
             console.log('语音识别连接已关闭');
@@ -717,7 +842,11 @@ Page({
     },
 
     end_say: function () {
-        recorderManager.stop();
+        try {
+            recorderManager.stop();
+        } catch (e) {
+            console.log('停止录音失败', e);
+        }
         this.setData({ shows: false, nowInput: 3 });
     }
 });

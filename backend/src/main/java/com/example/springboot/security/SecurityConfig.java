@@ -164,6 +164,8 @@ public class SecurityConfig {
     configuration.setAllowedOrigins(origins);
     configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
     configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept"));
+    // 滑动续期通过响应头下发新令牌，浏览器端需要能读到该头。
+    configuration.setExposedHeaders(List.of("X-Refreshed-Token"));
     configuration.setAllowCredentials(false);
     configuration.setMaxAge(3600L);
 

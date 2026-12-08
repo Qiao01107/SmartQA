@@ -62,7 +62,9 @@ function statusText(item) {
         return '已回答';
     }
     if (item.status === 'INSUFFICIENT') {
-        return '证据不足，已拒答';
+        return item.errorCode === 'IDENTITY_UNCONFIRMED'
+            ? '无法确认具体人员身份，已拒答'
+            : '证据不足，已拒答';
     }
     if (item.errorCode === 'LLM_DISABLED') {
         return '已检索到证据，但模型生成未启用';
@@ -123,7 +125,7 @@ function decorateMessages(list, collectibles) {
         if (isUser) {
             lastQuestion = item.originalQuestion || '';
         }
-        var answerText = isUser ? '' : (item.answer || '');
+        var answerText = isUser ? '' : (item.answer || (item.status === 'ERROR' ? (item.message || '') : ''));
         messages.push({
             // 列表渲染用的稳定 key：服务端消息用 messageId，缺失时退回序号。
             key: item.messageId ? 'm' + item.messageId : 'i' + messages.length,
@@ -144,17 +146,70 @@ function decorateMessages(list, collectibles) {
     return messages;
 }
 
+/**
+ * 用 /qa/ask 的响应体就地构造一轮消息，避免「答完再拉整页历史」造成弱网下的长时间空白。
+ *
+ * 后端响应已包含 answer / evidence / messageId / status，足够直接渲染；
+ * 页面随后可静默刷新会话轮数，不必重拉消息列表。
+ */
+function decorateTurn(question, body) {
+    body = body || {};
+    return decorateMessages([
+        { role: 'USER', originalQuestion: question },
+        {
+            role: 'ASSISTANT',
+            messageId: body.messageId,
+            answer: body.answer,
+            status: body.status,
+            errorCode: body.errorCode,
+            answerMode: body.answerMode,
+            modelMode: body.modelMode,
+            degraded: !!body.degraded,
+            message: body.message,
+            evidence: body.evidence || []
+        }
+    ], []);
+}
+
 /** 统一处理错误：401 已由请求封装清理登录态并跳转，页面不再叠加误导性提示。 */
 function isAuthExpired(err) {
     return !!(err && err.authExpired);
 }
 
-/** 会话列表；没有会话时返回空数组，不隐式创建。 */
-function listSessions(limit, callback) {
+/** wx.request 对 4xx/5xx 也走 success，必须显式判断，否则服务端故障会被当成空数据。 */
+function isSuccess(res) {
+    return !!res && res.statusCode >= 200 && res.statusCode < 300;
+}
+
+function httpError(res) {
+    var data = (res && res.data) || {};
+    return {
+        statusCode: res && res.statusCode,
+        authExpired: res && res.statusCode === 401,
+        message: data.message || ('请求失败（HTTP ' + (res && res.statusCode) + '）')
+    };
+}
+
+/**
+ * 会话列表；没有会话时返回空数组，不隐式创建。
+ *
+ * @param limit    条数（默认 20，后端上限 100）
+ * @param offset   偏移（默认 0）
+ * @param callback (err, sessions)
+ */
+function listSessions(limit, offset, callback) {
+    if (typeof offset === 'function') {
+        callback = offset;
+        offset = 0;
+    }
     request({
-        url: baseUrl + '/qa/session?limit=' + (limit || 20),
+        url: baseUrl + '/qa/session?limit=' + (limit || 20) + '&offset=' + (offset || 0),
         method: 'GET',
         success: function (res) {
+            if (!isSuccess(res)) {
+                callback(httpError(res));
+                return;
+            }
             callback(null, Array.isArray(res.data) ? res.data : []);
         },
         fail: function (res) {
@@ -170,6 +225,10 @@ function createSession(title, callback) {
         method: 'POST',
         data: { title: title || '' },
         success: function (res) {
+            if (!isSuccess(res)) {
+                callback(httpError(res));
+                return;
+            }
             if (!res.data || !res.data.sessionId) {
                 callback({ message: '创建会话失败' });
                 return;
@@ -188,6 +247,10 @@ function fetchSession(sessionId, callback) {
         url: baseUrl + '/qa/session/' + sessionId,
         method: 'GET',
         success: function (res) {
+            if (!isSuccess(res)) {
+                callback(httpError(res));
+                return;
+            }
             callback(null, res.data || null);
         },
         fail: function (res) {
@@ -202,6 +265,33 @@ function fetchMessages(sessionId, limit, callback) {
         url: baseUrl + '/qa/session/' + sessionId + '/messages?limit=' + (limit || DEFAULT_MESSAGE_LIMIT),
         method: 'GET',
         success: function (res) {
+            if (!isSuccess(res)) {
+                callback(httpError(res));
+                return;
+            }
+            callback(null, Array.isArray(res.data) ? res.data : []);
+        },
+        fail: function (res) {
+            callback({ statusCode: res && res.statusCode, authExpired: res && res.statusCode === 401 });
+        }
+    });
+}
+
+/**
+ * 加载更早的消息（游标分页）。
+ *
+ * @param beforeMessageId 当前最早一条消息的 messageId
+ */
+function fetchMessagesBefore(sessionId, beforeMessageId, limit, callback) {
+    request({
+        url: baseUrl + '/qa/session/' + sessionId + '/messages?limit='
+            + (limit || DEFAULT_MESSAGE_LIMIT) + '&beforeMessageId=' + beforeMessageId,
+        method: 'GET',
+        success: function (res) {
+            if (!isSuccess(res)) {
+                callback(httpError(res));
+                return;
+            }
             callback(null, Array.isArray(res.data) ? res.data : []);
         },
         fail: function (res) {
@@ -249,6 +339,10 @@ function resetContext(sessionId, callback) {
         method: 'POST',
         data: {},
         success: function (res) {
+            if (!isSuccess(res)) {
+                callback(httpError(res));
+                return;
+            }
             callback(null, res.data || null);
         },
         fail: function (res) {
@@ -264,6 +358,10 @@ function closeSession(sessionId, callback) {
         method: 'POST',
         data: {},
         success: function (res) {
+            if (!isSuccess(res)) {
+                callback(httpError(res));
+                return;
+            }
             callback(null, res.data || null);
         },
         fail: function (res) {
@@ -320,11 +418,13 @@ module.exports = {
     statusText,
     describeResult,
     decorateMessages,
+    decorateTurn,
     isAuthExpired,
     listSessions,
     createSession,
     fetchSession,
     fetchMessages,
+    fetchMessagesBefore,
     ask,
     resetContext,
     closeSession,

@@ -10,6 +10,9 @@ public interface WeChatLoginMapper {
 
   List<WeChatUsers> findUsers();
 
+  /** 按手机号（主键）取单个用户，避免登录时全表扫描。 */
+  WeChatUsers findByPhone(@Param("phone") String phone);
+
   List<WeChatUsers> wechatChangePassword(@Param("phone") String phone,
       @Param("newPassword") String newPassword);
 

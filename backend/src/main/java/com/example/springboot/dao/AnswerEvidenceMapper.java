@@ -14,4 +14,7 @@ public interface AnswerEvidenceMapper {
 
   /** 取某条回答的全部证据（按写入顺序）。 */
   List<AnswerEvidence> findByMessageId(@Param("messageId") Long messageId);
+
+  /** 批量取多条回答的证据（一次 IN 查询，避免历史页 N+1）。 */
+  List<AnswerEvidence> findByMessageIds(@Param("messageIds") List<Long> messageIds);
 }

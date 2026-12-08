@@ -25,11 +25,12 @@ public class WeChatChattingController {
     this.weChatChattingService = weChatChattingService;
   }
 
-  // 聊天记录（仅本人）
+  // 聊天记录（仅本人；支持 limit/offset，默认最近 200 条）
   @PostMapping("/wechat_chatting")
   public List<Chatting> wechatChatting(@RequestBody Map<String, Object> map) {
     String phone = AuthContext.requireSelf(map.get("phone"));
-    return weChatChattingService.wechatChatting(phone);
+    return weChatChattingService.wechatChatting(phone,
+        Payload.intValue(map, "limit", 200), Payload.intValue(map, "offset", 0));
   }
 
   // 添加记录（仅本人）

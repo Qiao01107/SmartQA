@@ -5,6 +5,10 @@
     <select id="findUsers" resultType="com.example.springboot.entity.WeChatUsers">
         SELECT * FROM wechat_users;
     </select>
+    <!-- 登录/注册/改密只按主键取一行，避免每次把整张用户表拉进内存。 -->
+    <select id="findByPhone" resultType="com.example.springboot.entity.WeChatUsers">
+        SELECT * FROM wechat_users WHERE phone = #{phone} LIMIT 1;
+    </select>
     <select id="register">
         INSERT into wechat_users(wechatName,phone,userStatus,registerTime,profilePicture,password,cause) VALUES(#{wechatName},#{phone},'0',#{register_time},#{profile_picture} ,#{password},NULL);
     </select>

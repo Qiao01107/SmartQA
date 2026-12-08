@@ -52,6 +52,25 @@
         LIMIT #{limit}
     </select>
 
+    <select id="findByOwnerPage" resultMap="QaSessionMap">
+        SELECT <include refid="columns"/>
+        FROM qa_session
+        WHERE owner_id = #{ownerId}
+        ORDER BY last_active_at DESC, created_at DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="findRecentEmptyByOwner" resultMap="QaSessionMap">
+        SELECT <include refid="columns"/>
+        FROM qa_session
+        WHERE owner_id = #{ownerId}
+          AND status = 'ACTIVE'
+          AND turn_count = 0
+          AND created_at &gt;= #{since}
+        ORDER BY created_at DESC
+        LIMIT 1
+    </select>
+
     <!-- 乐观锁：version 不匹配时影响行数为 0，服务层据此重试或放弃。 -->
     <update id="touch">
         UPDATE qa_session

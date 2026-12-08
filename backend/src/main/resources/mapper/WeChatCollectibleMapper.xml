@@ -7,7 +7,14 @@
     </select>
     <select id="collectible" resultType="com.example.springboot.entity.UserCollectible">
         SELECT * FROM user_collectible
-        WHERE phone=#{phone};
+        WHERE phone=#{phone}
+        ORDER BY collectDate ASC
+        LIMIT #{limit} OFFSET #{offset};
+    </select>
+    <select id="findOne" resultType="com.example.springboot.entity.UserCollectible">
+        SELECT * FROM user_collectible
+        WHERE phone=#{phone} AND question=#{question} AND reply=#{reply}
+        LIMIT 1;
     </select>
     <select id="addCollectible">
         INSERT into user_collectible(phone,question,reply,collectDate) VALUES(#{phone},#{question},#{reply},#{time});

@@ -27,6 +27,18 @@ public interface QaSessionMapper {
   /** 列出某用户的会话（按最近活跃倒序）。 */
   List<QaSession> findByOwner(@Param("ownerId") String ownerId, @Param("limit") int limit);
 
+  /** 列出某用户的会话（分页，按最近活跃倒序）。 */
+  List<QaSession> findByOwnerPage(@Param("ownerId") String ownerId, @Param("limit") int limit,
+      @Param("offset") int offset);
+
+  /**
+   * 取某用户最近创建、且尚未产生任何轮次的 ACTIVE 会话。
+   *
+   * <p>用于「新建会话」时复用刚创建的空会话，避免用户反复点新建导致空会话无限累积。
+   */
+  QaSession findRecentEmptyByOwner(@Param("ownerId") String ownerId,
+      @Param("since") LocalDateTime since);
+
   /** 记录一次活跃：轮数 +1、刷新时间、版本 +1（乐观锁）。 */
   int touch(@Param("sessionId") String sessionId, @Param("now") LocalDateTime now,
       @Param("version") int version);

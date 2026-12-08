@@ -261,8 +261,13 @@ public class AliyunDashScopeModelClient implements ModelClient {
     if (responseBody == null) {
       return "";
     }
-    String text = responseBody.string();
-    if (text.length() > MAX_RESPONSE_CHARS) {
+    // 不能先 string() 再判断长度：那已经把整个响应读进内存，超大响应仍会打爆堆。
+    // 这里先按上限请求缓冲，超出上限直接拒绝，内存占用被限制在 limit 附近。
+    long limitBytes = (long) MAX_RESPONSE_CHARS * 4 + 1;
+    okio.BufferedSource source = responseBody.source();
+    boolean exceeded = source.request(limitBytes);
+    String text = source.readUtf8();
+    if (exceeded || text.length() > MAX_RESPONSE_CHARS) {
       throw new IOException("响应体超过 " + MAX_RESPONSE_CHARS + " 字符");
     }
     return text;

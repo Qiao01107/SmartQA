@@ -80,6 +80,29 @@ class ContextResolverTest {
   }
 
   @Test
+  @DisplayName("固定搭配不是代词：应该 / 其他 / 其中 不被改写")
+  void doesNotRewritePronounInsideCompoundWords() {
+    List<QaMessage> history = List.of(user("软件工程的定义是什么"), assistant("软件工程是研究软件的学科"));
+
+    assertThat(resolver.resolve("应该怎么理解软件工程", history).isApplied()).isFalse();
+    assertThat(resolver.resolve("其他软件工程课程有哪些", history).isApplied()).isFalse();
+    assertThat(resolver.resolve("其中软件工程的部分是什么", history).isApplied()).isFalse();
+  }
+
+  @Test
+  @DisplayName("代词只替换独立成词的那一处，不做全量替换")
+  void replacesOnlyStandalonePronoun() {
+    List<QaMessage> history = List.of(user("软件工程的定义是什么"), assistant("软件工程是研究软件的学科"));
+
+    ResolvedQuestion resolved = resolver.resolve("它和其他学科的关系", history);
+
+    assertThat(resolved.isApplied()).isTrue();
+    assertThat(resolved.getResolved()).startsWith("软件工程");
+    // 「其他」必须保持原样，不能被改写成「软件工程他」。
+    assertThat(resolved.getResolved()).contains("其他");
+  }
+
+  @Test
   @DisplayName("上下文裁剪：条数不超过上限，且保留最近的")
   void trimsContextByCount() {
     List<QaMessage> history = new ArrayList<>();

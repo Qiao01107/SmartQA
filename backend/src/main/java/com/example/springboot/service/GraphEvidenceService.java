@@ -201,7 +201,8 @@ public class GraphEvidenceService {
   }
 
   /** 解析实体：候选短语按「长词优先」逐个尝试，同名多节点按度数消歧。 */
-  private List<EntityNode> resolveEntities(Session session, List<String> phrases) {    Map<String, List<EntityNode>> candidatesByName = queryEntities(session, phrases);
+  private List<EntityNode> resolveEntities(Session session, List<String> phrases) {
+    Map<String, List<EntityNode>> candidatesByName = queryEntities(session, phrases);
     List<EntityNode> entities = new ArrayList<>();
     Set<String> resolvedNames = new LinkedHashSet<>();
     for (String phrase : phrases) {

@@ -30,8 +30,20 @@ public interface QaMessageMapper {
   List<QaMessage> findRecent(@Param("sessionId") String sessionId,
       @Param("contextEpoch") int contextEpoch, @Param("limit") int limit);
 
-  /** 取会话全部消息（正序，最多 limit 条）。 */
+  /**
+   * 取会话最近的 limit 条消息（倒序返回，服务层反转为正序）。
+   *
+   * <p>注意：必须取「最近」而不是「最早」，否则长会话的新消息永远不会出现在窗口内。
+   */
   List<QaMessage> findAll(@Param("sessionId") String sessionId, @Param("limit") int limit);
+
+  /**
+   * 游标分页：取 message_id 小于 {@code beforeMessageId} 的最近 limit 条（倒序）。
+   *
+   * @param beforeMessageId 游标；为 null 时等价于 {@link #findAll(String, int)}
+   */
+  List<QaMessage> findPage(@Param("sessionId") String sessionId,
+      @Param("beforeMessageId") Long beforeMessageId, @Param("limit") int limit);
 
   /** 统计会话消息总数（用于轮次计算与审计）。 */
   int countBySession(@Param("sessionId") String sessionId);

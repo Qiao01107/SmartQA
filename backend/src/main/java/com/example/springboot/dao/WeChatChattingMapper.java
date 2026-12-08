@@ -8,7 +8,8 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 public interface WeChatChattingMapper {
 
-  List<Chatting> wechatChatting(@Param("phone") String phone);
+  List<Chatting> wechatChatting(@Param("phone") String phone,
+      @Param("limit") int limit, @Param("offset") int offset);
 
   void addChatting(@Param("phone") String phone, @Param("speaker") String speaker,
       @Param("content") String content, @Param("time") String time);

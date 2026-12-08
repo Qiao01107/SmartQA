@@ -7,6 +7,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.time.Instant;
 import java.util.List;
 import org.slf4j.Logger;import org.slf4j.LoggerFactory;
 import org.springframework.lang.NonNull;
@@ -38,6 +39,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
   private static final String BEARER_PREFIX = "Bearer ";
 
   private static final String ATTR_ERROR = "smartqa.auth.error";
+
+  /** 滑动续期：剩余有效期不足 TTL 的 1/3 时，在响应头下发新令牌。 */
+  private static final String REFRESH_HEADER = "X-Refreshed-Token";
 
   private final JwtService jwtService;
 
@@ -76,6 +80,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
       // 角色直接来自签名后的 claim，客户端无法通过请求参数篡改。
       // 超级管理员同时持有 ROLE_SUPER_ADMIN 与 ROLE_ADMIN：
       // 普通管理员可用的接口对超管同样开放，而 hasRole("SUPER_ADMIN") 只匹配超管。
+      // 滑动续期：令牌快过期时换发一张新令牌，避免用户答到一半被踢回登录页。
+      // 旧令牌在自然过期前仍然有效（不做主动吊销），续期失败不影响本次请求。
+      maybeRefresh(principal, response);
       List<SimpleGrantedAuthority> authorities =
           Roles.SUPER_ADMIN.equals(principal.role())
               ? List.of(new SimpleGrantedAuthority(Roles.SUPER_ADMIN),
@@ -97,5 +104,25 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     }
 
     filterChain.doFilter(request, response);
+  }
+
+  /**
+   * 剩余有效期不足 TTL 的 1/3 时换发新令牌，并通过响应头返回。
+   *
+   * <p>使用 {@link JwtService#newPrincipal} 重新生成 jti 与完整有效期，
+   * 不能直接 {@code issue(principal)}（那会沿用旧令牌的 exp，等于没有续期）。
+   */
+  private void maybeRefresh(AuthPrincipal principal, HttpServletResponse response) {
+    try {
+      Instant threshold = Instant.now().plusSeconds(jwtService.getTtlSeconds() / 3);
+      if (principal.expiresAt() != null && principal.expiresAt().isBefore(threshold)) {
+        AuthPrincipal renewed = jwtService.newPrincipal(principal.identity(), principal.role(),
+            principal.tokenType());
+        response.setHeader(REFRESH_HEADER, jwtService.issue(renewed));
+      }
+    } catch (RuntimeException e) {
+      // 续期是增强能力，失败不应影响已经通过校验的本次请求。
+      log.debug("[JWT] 滑动续期失败，忽略：{}", e.getClass().getSimpleName());
+    }
   }
 }

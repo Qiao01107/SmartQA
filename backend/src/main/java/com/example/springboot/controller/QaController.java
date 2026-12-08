@@ -2,8 +2,13 @@ package com.example.springboot.controller;
 
 import com.example.springboot.dto.QaRequest;
 import com.example.springboot.dto.QaResponse;
+import com.example.springboot.dto.QaStatus;
+import com.example.springboot.dto.ResultType;
 import com.example.springboot.security.AuthContext;
 import com.example.springboot.service.ConversationService;
+import com.example.springboot.service.RateLimitService;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -33,10 +38,15 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class QaController {
 
-  private final ConversationService conversationService;
+  private static final long RATE_WINDOW_MILLIS = 60_000L;
 
-  public QaController(ConversationService conversationService) {
+  private final ConversationService conversationService;
+  private final RateLimitService rateLimitService;
+
+  public QaController(ConversationService conversationService,
+      RateLimitService rateLimitService) {
     this.conversationService = conversationService;
+    this.rateLimitService = rateLimitService;
   }
 
   /**
@@ -49,6 +59,23 @@ public class QaController {
   public ResponseEntity<QaResponse> ask(@RequestBody(required = false) QaRequest request) {
     // 未认证 → 401；身份声明与令牌不一致 → 403，均由安全层统一序列化。
     String userId = AuthContext.requireSelf(request == null ? null : request.getUserId());
+
+    // 按可信身份限流：真实模型按 token 计费，必须挡住脚本刷接口。
+    String key = "qa:" + userId;
+    if (!rateLimitService.allow(key, rateLimitService.getQaPerMinute(), RATE_WINDOW_MILLIS)) {
+      long retryAfter = rateLimitService.retryAfterSeconds(key, RATE_WINDOW_MILLIS);
+      QaResponse limited = new QaResponse();
+      limited.setRequestId(request == null ? null : request.getRequestId());
+      limited.setCode(HttpStatus.TOO_MANY_REQUESTS.value());
+      limited.setStatus(QaStatus.ERROR);
+      limited.setResultType(ResultType.ERROR);
+      limited.setErrorCode("RATE_LIMITED");
+      limited.setMessage("请求过于频繁，请 " + Math.max(1, retryAfter) + " 秒后再试");
+      return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+          .header(HttpHeaders.RETRY_AFTER, String.valueOf(Math.max(1, retryAfter)))
+          .body(limited);
+    }
+
     QaResponse response = conversationService.ask(request, userId);
     return ResponseEntity.status(response.getCode()).body(response);
   }

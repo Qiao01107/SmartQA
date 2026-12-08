@@ -14,9 +14,19 @@ public class WeChatChattingService {
   @Autowired
   private WeChatChattingMapper weChatChattingMapper;
 
-  // 查看聊天记录
+  /** 单次最多返回的聊天记录条数。 */
+  private static final int DEFAULT_LIMIT = 200;
+
+  private static final int MAX_LIMIT = 500;
+
+  // 查看聊天记录（分页，默认最近 200 条）
   public List<Chatting> wechatChatting(String phone) {
-    return weChatChattingMapper.wechatChatting(phone);
+    return wechatChatting(phone, DEFAULT_LIMIT, 0);
+  }
+
+  public List<Chatting> wechatChatting(String phone, int limit, int offset) {
+    int safeLimit = limit <= 0 ? DEFAULT_LIMIT : Math.min(limit, MAX_LIMIT);
+    return weChatChattingMapper.wechatChatting(phone, safeLimit, Math.max(0, offset));
   }
 
   // 添加聊天记录

@@ -231,7 +231,15 @@ public class QaService {
     // 人员身份类问题：知识库的范围是通用知识，不承担个人身份/属性查询。
     // 必须放在 DIRECT 判定之前——否则图谱里登记过的个人属性会被当成标准答案直接返回，
     // 而重名场景下这个答案对提问者可能是错的。
-    if (retrieved.hasIdentityMentions()) {
+    // 图谱 :Person 精确匹配之外，再用 IdentityGuard 覆盖「FAQ/模板里出现、但未入图谱」的人名。
+    List<String> identityNames = new ArrayList<>(retrieved.getIdentityMentions());
+    for (String name : IdentityGuard.detect(question)) {
+      if (!identityNames.contains(name)) {
+        identityNames.add(name);
+      }
+    }
+    if (!identityNames.isEmpty()) {
+      retrieved.setIdentityMentions(identityNames);
       return identityUnconfirmed(requestId, retrieved);
     }
 
@@ -469,7 +477,8 @@ public class QaService {
   }
 
   private QaResponse insufficient(String requestId, RetrievalResult retrieved,
-      EvidenceAssessment assessment) {    QaResponse response = base(requestId);
+      EvidenceAssessment assessment) {
+    QaResponse response = base(requestId);
     response.setCode(200);
     response.setStatus(QaStatus.INSUFFICIENT);
     // 证据不足时不存在回答方式，保持 null，避免前端把 DIRECT 当默认值。

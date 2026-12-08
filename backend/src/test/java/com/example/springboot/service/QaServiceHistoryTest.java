@@ -42,7 +42,10 @@ import org.junit.jupiter.api.Test;
 class QaServiceHistoryTest {
 
   private static final String USER = "13800000000";
-  private static final String QUESTION = "张三的职称和所属学院是什么";
+  // 注意：这里刻意不使用「张三的职称」这类个人身份问题——知识库范围收敛后，
+  // 身份类问题会在 DIRECT/生成之前被拒答，本测试关注的是「历史如何进入模型请求」，
+  // 因此改用通用知识问题（不含姓氏人名），避免与身份护栏的语义冲突。
+  private static final String QUESTION = "软件工程包含哪些课程";
 
   private final RetrievalService retrievalService = mock(RetrievalService.class);
   private final ModelProperties properties = new ModelProperties();

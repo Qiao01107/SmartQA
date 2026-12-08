@@ -248,6 +248,29 @@ class SessionServiceTest {
   }
 
   @Test
+  @DisplayName("历史查询：Mapper 倒序取最近 N 条，对外仍按正序返回")
+  void historyReturnsAscendingOrder() {
+    when(sessionMapper.findBySessionId(SESSION_ID)).thenReturn(session(OWNER, "ACTIVE"));
+    QaMessage later = new QaMessage();
+    later.setMessageId(20L);
+    later.setRole(QaMessage.ROLE_ASSISTANT);
+    later.setAnswer("后一条");
+    QaMessage earlier = new QaMessage();
+    earlier.setMessageId(10L);
+    earlier.setRole(QaMessage.ROLE_USER);
+    earlier.setOriginalQuestion("前一条");
+    // Mapper 按 message_id DESC 返回（最近优先）。
+    when(messageMapper.findAll(SESSION_ID, 50)).thenReturn(List.of(later, earlier));
+    when(evidenceMapper.findByMessageIds(List.of(20L))).thenReturn(List.of());
+
+    var views = service.history(SESSION_ID, OWNER, 50);
+
+    assertThat(views).extracting(view -> view.getMessageId()).containsExactly(10L, 20L);
+    // 证据必须批量取，不能退化为逐条查询。
+    verify(evidenceMapper, never()).findByMessageId(any());
+  }
+
+  @Test
   @DisplayName("历史查询：先校验归属，再读消息")
   void historyChecksOwnership() {
     when(sessionMapper.findBySessionId(SESSION_ID)).thenReturn(session(OTHER, "ACTIVE"));

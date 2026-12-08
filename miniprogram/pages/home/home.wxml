@@ -37,7 +37,7 @@
           <image class="qa-welcome-icon" src="../../icons/0650DF812ED2DB105A4808F124494662.png"></image>
         </view>
         <view class="qa-gap"></view>
-        <view class="leftMsg">欢迎，这里是智能问答机器人！可以直接提问，也可以连续追问（例如先问「张三的职称是什么」，再问「他属于哪个学院」）。下面给您推荐几个热搜问题:</view>
+        <view class="leftMsg">欢迎，这里是智能问答机器人！可以直接提问，也可以连续追问（例如先问「计算机由什么组成」，再问「它包含哪些部分」）。下面给您推荐几个热搜问题:</view>
       </view>
 
       <view class="qa-hot" wx:if="{{hotyes == 1}}">
@@ -51,6 +51,11 @@
         </view>
       </view>
     </block>
+
+    <!-- 历史窗口只含最近 50 条；更早的消息按游标分页加载 -->
+    <view class="qa-load-earlier" wx:if="{{hasMore}}" bindtap="loadEarlier">
+      {{loadingEarlier ? '正在加载…' : '加载更早的消息'}}
+    </view>
 
     <!-- 消息列表：用户提问在右，助手回答在左 -->
     <block wx:for="{{messages}}" wx:key="key" wx:for-item="item" wx:for-index="index">

@@ -3,7 +3,11 @@ package com.example.springboot.controller;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -15,6 +19,7 @@ import com.example.springboot.dto.ResultType;
 import com.example.springboot.security.AuthPrincipal;
 import com.example.springboot.security.Roles;
 import com.example.springboot.service.ConversationService;
+import com.example.springboot.service.RateLimitService;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -45,8 +50,18 @@ class QaControllerTest {
   @Mock
   private ConversationService conversationService;
 
+  @Mock
+  private RateLimitService rateLimitService;
+
   @InjectMocks
   private QaController qaController;
+
+  @org.junit.jupiter.api.BeforeEach
+  void allowRequests() {
+    // 单测关注状态码映射，不限流；限流行为由 RateLimitService 自身与集成测试覆盖。
+    lenient().when(rateLimitService.getQaPerMinute()).thenReturn(30);
+    lenient().when(rateLimitService.allow(anyString(), anyInt(), anyLong())).thenReturn(true);
+  }
 
   @AfterEach
   void clearContext() {
@@ -94,6 +109,23 @@ class QaControllerTest {
     assertThat(entity.getBody()).isNotNull();
     assertThat(entity.getBody().getStatus()).isEqualTo(QaStatus.SUCCESS);
     assertThat(entity.getBody().getAnswer()).isEqualTo("计算机由硬件系统和软件系统组成");
+  }
+
+  @Test
+  @DisplayName("超过单用户频率上限：返回 429 + RATE_LIMITED，且不进入业务服务")
+  void rejectsWhenRateLimited() {
+    authenticate(PHONE);
+    when(rateLimitService.allow(eq("qa:" + PHONE), anyInt(), anyLong())).thenReturn(false);
+    when(rateLimitService.retryAfterSeconds(anyString(), anyLong())).thenReturn(5L);
+
+    ResponseEntity<QaResponse> entity =
+        qaController.ask(new QaRequest("计算机由什么组成", "req-1", false, null));
+
+    assertThat(entity.getStatusCode().value()).isEqualTo(429);
+    assertThat(entity.getHeaders().getFirst("Retry-After")).isEqualTo("5");
+    assertThat(entity.getBody()).isNotNull();
+    assertThat(entity.getBody().getErrorCode()).isEqualTo("RATE_LIMITED");
+    verify(conversationService, never()).ask(any(), any());
   }
 
   @Test

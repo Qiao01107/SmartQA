@@ -22,11 +22,12 @@ public class WeChatCollectibleController {
     this.weChatCollectibleService = weChatCollectibleService;
   }
 
-  // 查看收藏（仅本人）
+  // 查看收藏（仅本人；支持 limit/offset，默认最近 200 条）
   @PostMapping("/collectible")
   public List<UserCollectible> collectible(@RequestBody Map<String, Object> map) {
     String phone = AuthContext.requireSelf(map.get("phone"));
-    return weChatCollectibleService.collectible(phone);
+    return weChatCollectibleService.collectible(phone,
+        Payload.intValue(map, "limit", 200), Payload.intValue(map, "offset", 0));
   }
 
   // 判断收藏（仅本人）

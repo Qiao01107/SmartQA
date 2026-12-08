@@ -36,4 +36,18 @@
         ORDER BY id ASC
     </select>
 
+    <!-- 历史页一次取回整页证据，避免「每条助手消息一次查询」的 N+1。 -->
+    <select id="findByMessageIds" resultMap="AnswerEvidenceMap">
+        SELECT id, message_id AS messageId, evidence_id AS evidenceId, source_type AS sourceType,
+               source_id AS sourceId, content_snippet AS contentSnippet, score,
+               retrieval_method AS retrievalMethod, source_snapshot AS sourceSnapshot,
+               created_at AS createdAt
+        FROM answer_evidence
+        WHERE message_id IN
+        <foreach collection="messageIds" item="messageId" open="(" separator="," close=")">
+            #{messageId}
+        </foreach>
+        ORDER BY message_id ASC, id ASC
+    </select>
+
 </mapper>

@@ -18,7 +18,9 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,6 +57,12 @@ public class SessionService {
   /** 会话列表默认返回条数。 */
   public static final int DEFAULT_SESSION_LIMIT = 20;
 
+  /** 会话列表最大返回条数（与默认值分离，否则超过 20 条的会话永远不可见）。 */
+  public static final int MAX_SESSION_LIMIT = 100;
+
+  /** 新建会话时复用空会话的时间窗（分钟）：仅复用刚创建、尚未提问的会话。 */
+  private static final int EMPTY_SESSION_REUSE_MINUTES = 10;
+
   /** 历史消息默认返回条数。 */
   public static final int DEFAULT_HISTORY_LIMIT = 50;
 
@@ -90,11 +98,23 @@ public class SessionService {
   public QaSessionView create(String ownerId, String title) {
     requireOwner(ownerId);
     LocalDateTime now = LocalDateTime.now();
+    String safeTitle = truncate(title, MAX_TITLE_LENGTH);
+    // 反复点「新建会话」不应无限堆积空行：10 分钟内已存在未提问的空会话时直接复用。
+    // 只有「无标题」的隐式/首次创建才复用；带标题的创建语义明确，仍新建。
+    if (safeTitle == null || safeTitle.isBlank()) {
+      QaSession reusable = sessionMapper.findRecentEmptyByOwner(ownerId,
+          now.minusMinutes(EMPTY_SESSION_REUSE_MINUTES));
+      if (reusable != null) {
+        log.info("[会话] 复用最近的空会话，sessionId={}，owner={}", reusable.getSessionId(),
+            mask(ownerId));
+        return toView(reusable);
+      }
+    }
     QaSession session = new QaSession();
     session.setSessionId(UUID.randomUUID().toString());
     session.setOwnerId(ownerId);
     session.setStatus(QaSession.STATUS_ACTIVE);
-    session.setTitle(truncate(title, MAX_TITLE_LENGTH));
+    session.setTitle(safeTitle);
     session.setTurnCount(0);
     session.setContextEpoch(1);
     session.setCreatedAt(now);
@@ -115,10 +135,19 @@ public class SessionService {
 
   /** 当前用户的会话列表（最近活跃优先）。 */
   public List<QaSessionView> list(String ownerId, int limit) {
+    return list(ownerId, limit, 0);
+  }
+
+  /** 当前用户的会话列表（支持 offset 分页）。 */
+  public List<QaSessionView> list(String ownerId, int limit, int offset) {
     requireOwner(ownerId);
     int safeLimit = limit <= 0 ? DEFAULT_SESSION_LIMIT
-        : Math.min(limit, DEFAULT_SESSION_LIMIT);
-    return sessionMapper.findByOwner(ownerId, safeLimit).stream().map(this::toView).toList();
+        : Math.min(limit, MAX_SESSION_LIMIT);
+    int safeOffset = Math.max(0, offset);
+    List<QaSession> sessions = safeOffset == 0
+        ? sessionMapper.findByOwner(ownerId, safeLimit)
+        : sessionMapper.findByOwnerPage(ownerId, safeLimit, safeOffset);
+    return sessions.stream().map(this::toView).toList();
   }
 
   /** 取会话并校验归属。 */
@@ -326,9 +355,29 @@ public class SessionService {
 
   /** 历史消息（含证据），按时间正序；归属校验后才会返回。 */
   public List<QaMessageView> history(String sessionId, String ownerId, int limit) {
+    return history(sessionId, ownerId, limit, null);
+  }
+
+  /**
+   * 历史消息（含证据），按时间正序；支持 {@code beforeMessageId} 游标加载更早的消息。
+   *
+   * <p>查询按 message_id 倒序取「最近 N 条」再反转为正序：长会话中必须保证新消息
+   * 一定落在窗口内，否则前端每轮重拉都只能看到最早的 50 条（表现为回答不显示）。
+   */
+  public List<QaMessageView> history(String sessionId, String ownerId, int limit,
+      Long beforeMessageId) {
     QaSession session = requireOwned(sessionId, ownerId);
     int safeLimit = limit <= 0 ? DEFAULT_HISTORY_LIMIT : Math.min(limit, MAX_HISTORY_LIMIT);
-    List<QaMessage> messages = messageMapper.findAll(session.getSessionId(), safeLimit);
+    List<QaMessage> page = beforeMessageId == null
+        ? messageMapper.findAll(session.getSessionId(), safeLimit)
+        : messageMapper.findPage(session.getSessionId(), beforeMessageId, safeLimit);
+    List<QaMessage> messages = new ArrayList<>(page == null ? List.of() : page);
+    // Mapper 返回倒序（最近优先），对外契约是正序。
+    Collections.reverse(messages);
+
+    // 一次取回整页证据，避免每条助手消息一次查询（50 条 → 25 次 → 1 次）。
+    Map<Long, List<AnswerEvidence>> evidenceByMessage = loadEvidence(messages);
+
     List<QaMessageView> views = new ArrayList<>(messages.size());
     for (QaMessage message : messages) {
       QaMessageView view = new QaMessageView();
@@ -348,11 +397,29 @@ public class SessionService {
       view.setDegraded(message.isDegraded());
       view.setCreatedAt(message.getCreatedAt());
       if (QaMessage.ROLE_ASSISTANT.equals(message.getRole())) {
-        view.setEvidence(toEvidence(evidenceMapper.findByMessageId(message.getMessageId())));
+        view.setEvidence(toEvidence(
+            evidenceByMessage.getOrDefault(message.getMessageId(), List.of())));
       }
       views.add(view);
     }
     return views;
+  }
+
+  /** 批量取一页消息的证据，按 messageId 分组；没有助手消息时不发查询。 */
+  private Map<Long, List<AnswerEvidence>> loadEvidence(List<QaMessage> messages) {
+    List<Long> assistantIds = messages.stream()
+        .filter(message -> message != null && QaMessage.ROLE_ASSISTANT.equals(message.getRole()))
+        .map(QaMessage::getMessageId)
+        .filter(java.util.Objects::nonNull)
+        .toList();
+    if (assistantIds.isEmpty()) {
+      return Map.of();
+    }
+    Map<Long, List<AnswerEvidence>> grouped = new HashMap<>();
+    for (AnswerEvidence evidence : evidenceMapper.findByMessageIds(assistantIds)) {
+      grouped.computeIfAbsent(evidence.getMessageId(), key -> new ArrayList<>()).add(evidence);
+    }
+    return grouped;
   }
 
   private void saveEvidence(Long messageId, List<Evidence> evidence, LocalDateTime now) {
@@ -414,17 +481,7 @@ public class SessionService {
   }
 
   private QaSessionView toView(QaSession session) {
-    QaSessionView view = new QaSessionView();
-    view.setSessionId(session.getSessionId());
-    view.setStatus(session.getStatus());
-    view.setTitle(session.getTitle());
-    view.setTurnCount(session.getTurnCount());
-    view.setContextEpoch(session.getContextEpoch());
-    view.setCreatedAt(session.getCreatedAt());
-    view.setLastActiveAt(session.getLastActiveAt());
-    view.setContextResetAt(session.getContextResetAt());
-    view.setClosedAt(session.getClosedAt());
-    return view;
+    return QaSessionView.of(session);
   }
 
   private void requireActive(QaSession session) {

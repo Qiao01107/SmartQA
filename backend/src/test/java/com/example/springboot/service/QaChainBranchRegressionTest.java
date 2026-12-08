@@ -38,7 +38,8 @@ import org.junit.jupiter.api.Test;
 class QaChainBranchRegressionTest {
 
   private static final String USER = "13800000000";
-  private static final String QUESTION = "张三的职称和所属学院是什么";
+  // 通用知识问题：身份护栏会拦截「姓名 + 职称」类问题，本测试关注编排分支，故避开人名。
+  private static final String QUESTION = "软件工程包含哪些课程";
 
   private final RetrievalService retrievalService = mock(RetrievalService.class);
   private final ModelProperties properties = new ModelProperties();

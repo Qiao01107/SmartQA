@@ -6,9 +6,11 @@ import com.example.springboot.security.AuthPrincipal;
 import com.example.springboot.security.JwtService;
 import com.example.springboot.security.Roles;
 import com.example.springboot.security.TokenRevocationService;
+import com.example.springboot.service.RateLimitService;
 import com.example.springboot.service.WeChatLoginService;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -34,12 +36,15 @@ public class WeChatLoginController {
   private final WeChatLoginService weChatLoginService;
   private final JwtService jwtService;
   private final TokenRevocationService revocationService;
+  private final RateLimitService rateLimitService;
 
   public WeChatLoginController(WeChatLoginService weChatLoginService,
-      JwtService jwtService, TokenRevocationService revocationService) {
+      JwtService jwtService, TokenRevocationService revocationService,
+      RateLimitService rateLimitService) {
     this.weChatLoginService = weChatLoginService;
     this.jwtService = jwtService;
     this.revocationService = revocationService;
+    this.rateLimitService = rateLimitService;
   }
 
   /** 登录：校验手机号 + BCrypt 密码，成功后签发小程序用户令牌。 */
@@ -52,15 +57,27 @@ public class WeChatLoginController {
           .body(failure("手机号和密码不能为空", "INVALID_ARGUMENT"));
     }
 
+    // 连续失败锁定：BCrypt 只能拖慢单次校验，挡不住并发暴力破解。
+    String throttleKey = "login:" + phone;
+    if (rateLimitService.isLoginLocked(throttleKey)) {
+      long remaining = Math.max(1, rateLimitService.loginLockRemainingSeconds(throttleKey));
+      return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+          .header(HttpHeaders.RETRY_AFTER, String.valueOf(remaining))
+          .body(failure("登录失败次数过多，请 " + Math.max(1, (remaining + 59) / 60)
+              + " 分钟后再试", "LOGIN_LOCKED"));
+    }
+
     int status = weChatLoginService.wechatLogin(phone, password);
     if (status == 1) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
           .body(failure("用户已被禁用，请联系管理员", "USER_DISABLED"));
     }
     if (status != 0) {
+      rateLimitService.onLoginFailure(throttleKey);
       return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
           .body(failure("手机号或密码错误", "INVALID_CREDENTIALS"));
     }
+    rateLimitService.onLoginSuccess(throttleKey);
 
     AuthPrincipal principal =
         jwtService.newPrincipal(phone, Roles.WECHAT_USER, AuthPrincipal.TYPE_WECHAT);

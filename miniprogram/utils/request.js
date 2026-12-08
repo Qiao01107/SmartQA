@@ -59,7 +59,27 @@ function request(options) {
     const fail = options.fail;
     const url = options.url || '';
 
+    // 相对地址（例如 release 版 PRODUCTION_BASE_URL 为空）在 wx.request 里只会得到
+    // 一句难以定位的 fail。这里提前拦下并给出明确原因。
+    if (url.indexOf('http://') !== 0 && url.indexOf('https://') !== 0) {
+        const invalid = { errMsg: 'request:fail 接口地址未配置（baseUrl 为空）', statusCode: 0 };
+        if (fail) {
+            fail(invalid);
+        }
+        if (options.complete) {
+            options.complete(invalid);
+        }
+        return;
+    }
+
     opt.success = function (res) {
+        // 滑动续期：后端在令牌快过期时通过响应头下发新令牌。
+        // 不同基础库对响应头大小写处理不一致，两种都读。
+        const header = res.header || {};
+        const refreshed = header['X-Refreshed-Token'] || header['x-refreshed-token'];
+        if (refreshed) {
+            setToken(refreshed);
+        }
         if (res.statusCode === 401 && !isPublicEntry(url)) {
             clearAuth();
             const app = getApp();
@@ -79,6 +99,10 @@ function request(options) {
         if (res.statusCode === 403) {
             const message = (res.data && res.data.message) || '当前账号无权访问该功能';
             wx.showModal({ title: '无权访问', content: message, showCancel: false });
+        }
+        if (res.statusCode === 429) {
+            const message = (res.data && res.data.message) || '请求过于频繁，请稍后再试';
+            wx.showToast({ title: message, icon: 'none', duration: 2500 });
         }
         if (success) {
             success(res);

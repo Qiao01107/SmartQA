@@ -123,7 +123,20 @@ public class ConversationService {
       TurnContext context, QaResponse response, int latencyMs) {
     for (int attempt = 1; attempt <= PERSIST_ATTEMPTS; attempt++) {
       try {
-        sessionService.record(context, requestId, question, response, latencyMs);
+        Long messageId = sessionService.record(context, requestId, question, response, latencyMs);
+        if (messageId == null) {
+          // 唯一索引冲突：另一个并发请求已经保存了这一轮，回放它的结果，
+          // 不能把「未保存」当成「保存成功」继续返回（否则用户看到的回答没有历史）。
+          QaResponse recorded = sessionService.replayIfRecorded(sessionId, userId, requestId);
+          if (recorded != null) {
+            return recorded;
+          }
+          log.error("[会话] 本轮未能落库且无既有结果可回放，sessionId={}，requestId={}",
+              sessionId, requestId);
+          response.setMessage((response.getMessage() == null ? "" : response.getMessage()
+              + "；") + "本轮回答未能写入会话历史，可重试同一 requestId 以获得一致结果");
+          return null;
+        }
         return null;
       } catch (DataAccessException e) {
         // 唯一索引 / 行锁竞争：先看是否已经有落库结果。

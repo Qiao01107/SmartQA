@@ -70,11 +70,29 @@
         LIMIT #{limit}
     </select>
 
+    <!--
+      历史消息：必须取「最近 limit 条」，而不是「最早 limit 条」。
+      每轮写 2 条，若按 ASC + LIMIT，第 26 轮起新消息落在窗口之外，
+      前端每次重拉都只能看到旧数据（接口 200、库里也有数据，表现为「回答不显示」）。
+      这里按 DESC 取最近 N 条，服务层再反转为正序返回。
+    -->
     <select id="findAll" resultMap="QaMessageMap">
         SELECT <include refid="columns"/>
         FROM qa_message
         WHERE session_id = #{sessionId}
-        ORDER BY message_id ASC
+        ORDER BY message_id DESC
+        LIMIT #{limit}
+    </select>
+
+    <!-- 游标分页：加载更早的消息（message_id 严格小于游标）。 -->
+    <select id="findPage" resultMap="QaMessageMap">
+        SELECT <include refid="columns"/>
+        FROM qa_message
+        WHERE session_id = #{sessionId}
+        <if test="beforeMessageId != null">
+            AND message_id &lt; #{beforeMessageId}
+        </if>
+        ORDER BY message_id DESC
         LIMIT #{limit}
     </select>
 

@@ -1,8 +1,9 @@
 server:
   port: 8081
   error:
-    # 让 4xx/5xx 的 message 出现在 JSON 里，便于前端展示明确原因（不包含任何凭据）。
-    include-message: always
+    # 不再把未捕获异常的 getMessage() 回给客户端（可能包含表名/语句片段）。
+    # 业务错误由 ApiExceptionHandler 统一输出脱敏后的 message。
+    include-message: on_param
 
 spring:
   # 认证完全由 JWT + SecurityFilterChain 承担，不需要 Spring Boot 自动配置的
@@ -33,6 +34,19 @@ smartqa:
   data-import:
     base-dir: ${SMARTQA_IMPORT_DIR:import-data}
     max-size-bytes: ${SMARTQA_IMPORT_MAX_BYTES:5242880}
+  # ----------------------------------------------------------
+  # 限流与登录失败锁定（进程内，单实例）
+  # /qa/ask 已接入真实百炼并按 token 计费，必须限制单用户调用频率；
+  # 登录接口连续失败达到阈值后锁定一段时间，抵御 6 位密码的并发暴力破解。
+  #   QA_RATE_LIMIT_PER_MINUTE    单用户每分钟问答次数上限，默认 30
+  #   LOGIN_MAX_FAILURES          连续登录失败次数上限，默认 5
+  #   LOGIN_LOCK_MINUTES          锁定时长（分钟），默认 15
+  # 多实例部署时每个实例各自计数；需要全局配额时应替换为集中式限流。
+  # ----------------------------------------------------------
+  rate-limit:
+    qa-per-minute: ${QA_RATE_LIMIT_PER_MINUTE:30}
+    login-max-failures: ${LOGIN_MAX_FAILURES:5}
+    login-lock-minutes: ${LOGIN_LOCK_MINUTES:15}
 
 # ============================================================
 # 模型适配层（第三阶段 + 最终阶段：阿里云真实适配器）
@@ -64,6 +78,9 @@ qa:
     max-chars: ${QA_CONTEXT_MAX_CHARS:800}
     max-message-chars: ${QA_CONTEXT_MAX_MESSAGE_CHARS:240}
 
+# ============================================================
+# 限流配置见文件上方 smartqa.rate-limit（YAML 不允许重复键，勿重复声明 smartqa）。
+# ============================================================
 llm:
   enabled: ${LLM_ENABLED:false}
   adapter: ${LLM_ADAPTER:disabled}

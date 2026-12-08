@@ -4,7 +4,9 @@
 
     <select id="wechatChatting" resultType="com.example.springboot.entity.Chatting">
         SELECT * FROM chatting
-        WHERE phone=#{phone};
+        WHERE phone=#{phone}
+        ORDER BY speakDate ASC
+        LIMIT #{limit} OFFSET #{offset};
     </select>
     <select id="addChatting">
         INSERT INTO chatting(phone,speaker,content,speakDate) VALUES(#{phone},#{speaker},#{content},#{time});

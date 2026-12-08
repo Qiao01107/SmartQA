@@ -358,3 +358,14 @@ input {
   border-radius: 10rpx;
   left: 5%;
 }
+
+/* 历史消息游标分页入口 */
+.qa-load-earlier {
+  margin: 2vw auto 1vw;
+  padding: 1.6vw 3vw;
+  width: max-content;
+  font-size: 26rpx;
+  color: #3a8fb7;
+  background-color: rgba(58, 143, 183, 0.08);
+  border-radius: 999rpx;
+}

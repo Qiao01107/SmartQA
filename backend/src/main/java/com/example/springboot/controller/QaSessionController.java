@@ -47,23 +47,30 @@ public class QaSessionController {
     return view == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(view);
   }
 
-  /** 当前用户的会话列表。 */
+  /** 当前用户的会话列表（支持 offset 分页，最多 100 条/页）。 */
   @GetMapping("/qa/session")
-  public List<QaSessionView> list(@RequestParam(name = "limit", defaultValue = "20") int limit) {
-    return sessionService.list(AuthContext.identity(), limit);
+  public List<QaSessionView> list(
+      @RequestParam(name = "limit", defaultValue = "20") int limit,
+      @RequestParam(name = "offset", defaultValue = "0") int offset) {
+    return sessionService.list(AuthContext.identity(), limit, offset);
   }
 
   /** 会话详情（归属校验）。 */
   @GetMapping("/qa/session/{sessionId}")
   public QaSessionView detail(@PathVariable("sessionId") String sessionId) {
-    return toView(sessionService.requireOwned(sessionId, AuthContext.identity()));
+    return QaSessionView.of(sessionService.requireOwned(sessionId, AuthContext.identity()));
   }
 
-  /** 历史消息（含证据），重置/关闭后仍可查询。 */
+  /**
+   * 历史消息（含证据），重置/关闭后仍可查询。
+   *
+   * @param beforeMessageId 可选游标：加载 message_id 小于该值的更早消息
+   */
   @GetMapping("/qa/session/{sessionId}/messages")
   public List<QaMessageView> messages(@PathVariable("sessionId") String sessionId,
-      @RequestParam(name = "limit", defaultValue = "50") int limit) {
-    return sessionService.history(sessionId, AuthContext.identity(), limit);
+      @RequestParam(name = "limit", defaultValue = "50") int limit,
+      @RequestParam(name = "beforeMessageId", required = false) Long beforeMessageId) {
+    return sessionService.history(sessionId, AuthContext.identity(), limit, beforeMessageId);
   }
 
   /** 重置上下文：历史保留，后续轮次不再引用旧上下文。 */
@@ -76,19 +83,5 @@ public class QaSessionController {
   @PostMapping("/qa/session/{sessionId}/close")
   public QaSessionView close(@PathVariable("sessionId") String sessionId) {
     return sessionService.close(sessionId, AuthContext.identity());
-  }
-
-  private QaSessionView toView(com.example.springboot.entity.QaSession session) {
-    QaSessionView view = new QaSessionView();
-    view.setSessionId(session.getSessionId());
-    view.setStatus(session.getStatus());
-    view.setTitle(session.getTitle());
-    view.setTurnCount(session.getTurnCount());
-    view.setContextEpoch(session.getContextEpoch());
-    view.setCreatedAt(session.getCreatedAt());
-    view.setLastActiveAt(session.getLastActiveAt());
-    view.setContextResetAt(session.getContextResetAt());
-    view.setClosedAt(session.getClosedAt());
-    return view;
   }
 }

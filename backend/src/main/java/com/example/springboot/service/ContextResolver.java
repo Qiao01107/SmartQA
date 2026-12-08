@@ -74,10 +74,13 @@ public class ContextResolver {
     }
     List<String> terms = contentTerms(original);
 
-    // 1) 代词替换：只在代词确实出现时生效。
-    String pronoun = firstPronoun(original);
+    // 1) 代词替换：只在代词「独立成词」时生效。
+    //    不能用 contains + replace 全量替换：「应该」「其他」「其中」「尤其」里的字
+    //    会被误判成代词，把问题改写成「应软件工程怎么理解」「其软件工程」。
+    int[] pronoun = firstStandalonePronoun(original);
     if (pronoun != null) {
-      String replaced = original.replace(pronoun, topic).trim();
+      String replaced = (original.substring(0, pronoun[0]) + topic
+          + original.substring(pronoun[0] + pronoun[1])).trim();
       if (!replaced.equals(original) && !replaced.isEmpty()) {
         return new ResolvedQuestion(original, replaced, true, ResolvedQuestion.REASON_PRONOUN);
       }
@@ -163,13 +166,68 @@ public class ContextResolver {
     return result;
   }
 
-  private String firstPronoun(String text) {
+  /**
+   * 找到第一个「独立成词」的代词，返回 {@code [起始下标, 长度]}。
+   *
+   * <p>中文没有空格分词边界，这里用可解释的上下文规则排除固定搭配：
+   * <ul>
+   *   <li>{@code 该}：前面是汉字时多半是「应该/活该/本该」，不是代词；</li>
+   *   <li>{@code 其}：后接 他/它/中/余/次/实/间，或前接 尤/极/及/与/何 时，
+   *       属于「其他/其中/其余/其实/尤其/极其/及其/与其」，不是代词；</li>
+   *   <li>{@code 他/它}：前接 {@code 其} 时属于「其他/其它」，不是代词；</li>
+   *   <li>单字代词两侧不能紧邻英文字母或数字（避免误伤代码/编号）。</li>
+   * </ul>
+   * 只替换第一个命中的代词，其余保持原样，避免一次改写多处造成语义漂移。
+   */
+  private int[] firstStandalonePronoun(String text) {
     for (String pronoun : PRONOUNS) {
-      if (text.contains(pronoun)) {
-        return pronoun;
+      int from = 0;
+      while (from <= text.length() - pronoun.length()) {
+        int index = text.indexOf(pronoun, from);
+        if (index < 0) {
+          break;
+        }
+        if (isStandalonePronoun(text, index, pronoun)) {
+          return new int[] {index, pronoun.length()};
+        }
+        from = index + 1;
       }
     }
     return null;
+  }
+
+  private boolean isStandalonePronoun(String text, int index, String pronoun) {
+    char before = index > 0 ? text.charAt(index - 1) : '\0';
+    int end = index + pronoun.length();
+    char after = end < text.length() ? text.charAt(end) : '\0';
+
+    if ("该".equals(pronoun) && isHan(before)) {
+      return false;
+    }
+    if ("其".equals(pronoun)) {
+      if ("他它中余次实间".indexOf(after) >= 0) {
+        return false;
+      }
+      if ("尤极及与何任".indexOf(before) >= 0) {
+        return false;
+      }
+    }
+    if (("他".equals(pronoun) || "它".equals(pronoun)) && before == '其') {
+      return false;
+    }
+    if (pronoun.length() == 1 && (isLatinOrDigit(before) || isLatinOrDigit(after))) {
+      return false;
+    }
+    return true;
+  }
+
+  private boolean isHan(char value) {
+    return Character.UnicodeScript.of(value) == Character.UnicodeScript.HAN;
+  }
+
+  private boolean isLatinOrDigit(char value) {
+    return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z')
+        || (value >= '0' && value <= '9');
   }
 
   /**

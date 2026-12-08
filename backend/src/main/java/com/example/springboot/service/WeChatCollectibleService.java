@@ -14,21 +14,24 @@ public class WeChatCollectibleService {
   @Autowired
   private WeChatCollectibleMapper weChatCollectibleMapper;
 
-  // 查看收藏
+  /** 单次最多返回的收藏条数，避免数据增长后响应体线性膨胀。 */
+  private static final int DEFAULT_LIMIT = 200;
+
+  private static final int MAX_LIMIT = 500;
+
+  // 查看收藏（分页，默认最近 200 条）
   public List<UserCollectible> collectible(String phone) {
-    return weChatCollectibleMapper.collectible(phone);
+    return collectible(phone, DEFAULT_LIMIT, 0);
+  }
+
+  public List<UserCollectible> collectible(String phone, int limit, int offset) {
+    int safeLimit = limit <= 0 ? DEFAULT_LIMIT : Math.min(limit, MAX_LIMIT);
+    return weChatCollectibleMapper.collectible(phone, safeLimit, Math.max(0, offset));
   }
 
   // 判断收藏
   public boolean getCollectible(String phone, String question, String reply) {
-    List<UserCollectible> collectibles = weChatCollectibleMapper.findCollection();
-    for (UserCollectible i : collectibles) {
-      if (i.getPhone().equals(phone) && i.getQuestion().equals(question) && i.getReply()
-          .equals(reply)) {
-        return true;
-      }
-    }
-    return false;
+    return weChatCollectibleMapper.findOne(phone, question, reply) != null;
   }
 
   // 添加收藏
