@@ -147,23 +147,42 @@ class QaChainBranchRegressionTest {
   }
 
   @Test
-  @DisplayName("9. 人员身份类问题：即使图谱登记了该人属性，也拒答且不回传个人证据")
-  void personIdentityIsRefused() {
+  @DisplayName("9. 图谱登记过的人名：按图谱事实作答，不做「姓名即拒答」的特殊分支")
+  void personFactAnsweredLikeAnyOtherFact() {
     properties.setEnabled(true);
     ModelClient probe = mock(ModelClient.class);
-    RetrievalResult withPerson = direct(RetrievalService.SOURCE_GRAPH, "张三的职称是教授");
-    withPerson.setIdentityMentions(List.of("张三"));
-    when(retrievalService.retrieve(anyString())).thenReturn(withPerson);
+    when(retrievalService.retrieve(anyString()))
+        .thenReturn(direct(RetrievalService.SOURCE_GRAPH, "张三的职称是教授"));
 
     QaResponse response = service(probe).ask(request(), USER);
 
-    assertThat(response.getStatus()).isEqualTo(QaStatus.INSUFFICIENT);
-    assertThat(response.getAnswerMode()).isNull();
-    assertThat(response.getErrorCode()).isEqualTo(QaService.ERROR_IDENTITY_UNCONFIRMED);
-    assertThat(response.getAnswer()).doesNotContain("教授");
-    assertThat(response.getEvidence()).isEmpty();
-    assertThat(response.getSources()).isEmpty();
+    assertThat(response.getStatus()).isEqualTo(QaStatus.SUCCESS);
+    assertThat(response.getAnswerMode()).isEqualTo(AnswerMode.DIRECT);
+    assertThat(response.getResultType()).isEqualTo(ResultType.DIRECT);
+    assertThat(response.getAnswer()).isEqualTo("张三的职称是教授");
     verify(probe, never()).generate(any());
+  }
+
+  @Test
+  @DisplayName("10. 证据不足：兜底说明知识库已收录的方面与可问示例，而不是一句「没有依据」")
+  void insufficientExplainsWhatIsCovered() {
+    RetrievalResult empty = nothing();
+    empty.setAskedFacet("特点");
+    empty.setResolvedEntity("软件工程");
+    empty.setAvailableFacets(List.of("概念", "所属"));
+    empty.setExampleQuestions(List.of("软件工程的概念是什么", "软件工程的所属是什么"));
+    when(retrievalService.retrieve(anyString())).thenReturn(empty);
+
+    QaResponse response = service(mock(ModelClient.class)).ask(request(), USER);
+
+    assertThat(response.getStatus()).isEqualTo(QaStatus.INSUFFICIENT);
+    assertThat(response.getResultType()).isEqualTo(ResultType.INSUFFICIENT);
+    assertThat(response.getAnswer())
+        .contains("软件工程")
+        .contains("概念")
+        .contains("特点")
+        .contains("软件工程的概念是什么");
+    assertThat(response.getMessage()).contains("暂未收录「特点」");
   }
 
   @Test

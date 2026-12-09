@@ -102,6 +102,34 @@ class GraphEvidenceServiceTest {
   }
 
   @Test
+  @DisplayName("实体属性也能作为证据：软件工程的概念 → 属性事实，技术字段不参与")
+  void propertyFactBecomesEvidence() {
+    Record entity = entityRecord("软件工程", 6L, 2);
+    Record property = mock(Record.class);
+    when(property.get("subject")).thenReturn(Values.value("软件工程"));
+    when(property.get("props")).thenReturn(Values.value(java.util.Map.of(
+        "概念", "软件工程是一门研究工程化构建软件的学科",
+        "bid", 6L)));
+
+    Result entityResult = resultOf(List.of(entity));
+    Result relationResult = resultOf(List.of());
+    Result propertyResult = resultOf(List.of(property));
+    when(session.run(anyString(), any(Value.class)))
+        .thenReturn(entityResult, relationResult, propertyResult);
+
+    List<Evidence> evidence = service.retrieve(List.of("软件工程", "概念"), "软件工程的概念");
+
+    assertThat(evidence).hasSize(1);
+    Evidence item = evidence.get(0);
+    assertThat(item.getContent())
+        .isEqualTo("软件工程的概念是软件工程是一门研究工程化构建软件的学科");
+    assertThat(item.getRetrievalMethod()).isEqualTo(GraphEvidenceService.RETRIEVAL_METHOD_PROPERTY);
+    assertThat(item.getSourceId()).isEqualTo("bid:6|prop:概念|bid:6");
+    // 技术字段（bid）不能变成知识：它不在证据内容里。
+    assertThat(item.getContent()).doesNotContain("bid");
+  }
+
+  @Test
   @DisplayName("正常命中：内容、来源标识、三元组都来自图谱真实字段")
   void mapsRecordToEvidence() {
     Record entity = entityRecord("张三", 1L, 2);

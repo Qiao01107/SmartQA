@@ -52,12 +52,14 @@ class RetrievalServiceTest {
 
   private final QueryNormalizer queryNormalizer = new QueryNormalizer();
 
+  private final IntentService intentService = new IntentService(queryNormalizer);
+
   private RetrievalService retrievalService;
 
   @BeforeEach
   void setUp() {
     retrievalService = new RetrievalService(weChatReplyMapper, graphEvidenceService, tokenizerService,
-        queryNormalizer);
+        queryNormalizer, intentService);
   }
 
   private void terms(String... terms) {
@@ -86,6 +88,52 @@ class RetrievalServiceTest {
         .filter(item -> type.equals(item.getSourceType()))
         .findFirst()
         .orElseThrow(() -> new AssertionError("缺少来源状态：" + type));
+  }
+
+  @Test
+  @DisplayName("问「特点」：模板绑定的「什么是软件工程」不再顶上来，改为说明已收录哪些方面")
+  void facetQuestionDoesNotReuseDefinitionAnswer() {
+    String question = "软件工程的特点是什么";
+    when(tokenizerService.segment(anyString())).thenReturn(new String[] {"软件工程", "特点"});
+    when(weChatReplyMapper.findActiveQuestionByExact(question)).thenReturn(null);
+    when(weChatReplyMapper.findActiveTemplates(anyInt()))
+        .thenReturn(List.of(template(7, "软件_0.4#工程_0.4")));
+    when(weChatReplyMapper.findActiveQuestionById(7))
+        .thenReturn(question(7, "什么是软件工程", "软件工程是研究用工程化方法构建软件的学科", "1"));
+    when(graphEvidenceService.retrieve(anyList(), anyString())).thenReturn(List.of());
+    when(graphEvidenceService.resolveEntityName(anyList())).thenReturn("软件工程");
+    when(graphEvidenceService.facetsOf("软件工程")).thenReturn(List.of("概念", "所属"));
+    when(graphEvidenceService.examples(anyInt())).thenReturn(List.of("软件工程的概念是什么"));
+
+    RetrievalResult result = retrievalService.retrieve(question);
+
+    assertThat(result.getAskedFacet()).isEqualTo("特点");
+    // 关键：定义不再是「特点」的答案——既没有直答，模板证据也被挡掉。
+    assertThat(result.hasDirectAnswer()).isFalse();
+    assertThat(result.getEvidence()).isEmpty();
+    assertThat(result.getResolvedEntity()).isEqualTo("软件工程");
+    assertThat(result.getAvailableFacets()).contains("概念", "所属");
+    assertThat(result.getExampleQuestions()).contains("软件工程的概念是什么");
+  }
+
+  @Test
+  @DisplayName("问「所属」：只保留所属方面的图谱事实，并据此直答")
+  void facetQuestionKeepsMatchingGraphFact() {
+    String question = "软件工程属于哪个学院";
+    Evidence evidence = graphEvidence("bid:6|rel:r1|bid:3", "软件工程的所属是计算机学院");
+    evidence.setSourceSnapshot("(软件工程)-[所属]->(计算机学院)");
+    when(tokenizerService.segment(anyString()))
+        .thenReturn(new String[] {"软件工程", "属于", "哪个", "学院"});
+    when(weChatReplyMapper.findActiveQuestionByExact(question)).thenReturn(null);
+    when(weChatReplyMapper.findActiveTemplates(anyInt())).thenReturn(List.of());
+    when(graphEvidenceService.retrieve(anyList(), anyString())).thenReturn(List.of(evidence));
+
+    RetrievalResult result = retrievalService.retrieve(question);
+
+    assertThat(result.getAskedFacet()).isEqualTo("所属");
+    assertThat(result.hasDirectAnswer()).isTrue();
+    assertThat(result.getDirectAnswer()).isEqualTo("软件工程的所属是计算机学院");
+    assertThat(result.getAnswerSourceType()).isEqualTo(RetrievalService.SOURCE_GRAPH);
   }
 
   @Test
@@ -184,7 +232,7 @@ class RetrievalServiceTest {
   }
 
   @Test
-  @DisplayName("模板与图谱同时命中：直答由图谱承担，模板答案只作为证据保留")
+  @DisplayName("模板与图谱同时命中：直答由图谱承担，答非所问的模板证据被过滤")
   void graphAnswerWinsOverTemplateWhenBothHit() {
     terms("软件工程", "开设");
     when(weChatReplyMapper.findActiveTemplates(anyInt()))
@@ -199,9 +247,11 @@ class RetrievalServiceTest {
     assertThat(result.hasDirectAnswer()).isTrue();
     assertThat(result.getAnswerSourceType()).isEqualTo(RetrievalService.SOURCE_GRAPH);
     assertThat(result.getDirectAnswer()).isEqualTo("计算机学院的开设是软件工程");
-    // 模板证据仍然保留，可解释性不受影响。
+    // 模板绑定的问法是「什么是软件工程」（概念），而本轮问的是「开设」：
+    // 属于不同方面，模板证据按规则被过滤，只留图谱事实。
     assertThat(result.getEvidence()).extracting(Evidence::getSourceType)
-        .contains(RetrievalService.SOURCE_TEMPLATE, RetrievalService.SOURCE_GRAPH);
+        .contains(RetrievalService.SOURCE_GRAPH)
+        .doesNotContain(RetrievalService.SOURCE_TEMPLATE);
   }
 
   @Test

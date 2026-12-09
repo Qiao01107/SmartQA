@@ -37,7 +37,7 @@
           <image class="qa-welcome-icon" src="../../icons/0650DF812ED2DB105A4808F124494662.png"></image>
         </view>
         <view class="qa-gap"></view>
-        <view class="leftMsg">欢迎，这里是智能问答机器人！可以直接提问，也可以连续追问（例如先问「计算机由什么组成」，再问「它包含哪些部分」）。下面给您推荐几个热搜问题:</view>
+        <view class="leftMsg">欢迎，这里是智能问答机器人！可以直接提问，也可以连续追问（先问一条，再接着问「它呢」）。下面的问题由当前知识库实时生成，点一下就能问:</view>
       </view>
 
       <view class="qa-hot" wx:if="{{hotyes == 1}}">

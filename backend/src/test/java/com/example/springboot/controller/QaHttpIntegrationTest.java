@@ -107,6 +107,20 @@ class QaHttpIntegrationTest {
   }
 
   @Test
+  @DisplayName("问「特点」不再被「什么是软件工程」的定义顶替：要么答该方面，要么说明已收录哪些方面")
+  void facetQuestionIsNotAnsweredByUnrelatedTemplate() throws Exception {
+    mockMvc.perform(post("/qa/ask").header("Authorization", bearer(USER_A))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"question\":\"软件工程的特点是什么\",\"requestId\":\"http-facet-miss\"}"))
+        .andExpect(status().isOk())
+        // 无论图谱里有没有「特点」，都不能拿定义来凑数。
+        .andExpect(jsonPath("$.answer", org.hamcrest.Matchers.not(
+            org.hamcrest.Matchers.containsString("研究用工程化方法"))))
+        .andExpect(jsonPath("$.evidence[*].sourceType", org.hamcrest.Matchers.not(
+            org.hamcrest.Matchers.hasItem("TEMPLATE"))));
+  }
+
+  @Test
   @DisplayName("模板与图谱同时命中：答案取图谱关系，模板只作证据（原「谁开设了软件工程」联调问题）")
   void templateDoesNotPreemptGraphAnswer() throws Exception {
     mockMvc.perform(post("/qa/ask").header("Authorization", bearer(USER_A))
@@ -118,8 +132,12 @@ class QaHttpIntegrationTest {
         .andExpect(jsonPath("$.answerMode").value("DIRECT"))
         .andExpect(jsonPath("$.answer").value("计算机学院开设软件工程"))
         // 模板命中不会被丢掉，仍然作为证据返回，可解释性不受影响。
+        // 2026-12-08 调整：问题问的是「开设」，模板绑定的是「什么是软件工程」（概念），
+        // 属于不同方面，因此模板证据按「答非所问」规则被过滤，只剩图谱事实。
         .andExpect(jsonPath("$.evidence[*].sourceType",
-            org.hamcrest.Matchers.hasItems("TEMPLATE", "GRAPH")));
+            org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem("TEMPLATE"))))
+        .andExpect(jsonPath("$.evidence[*].sourceType",
+            org.hamcrest.Matchers.hasItem("GRAPH")));
   }
 
   @Test

@@ -96,6 +96,8 @@ public class SecurityConfig {
       // 统一问答入口（第二阶段新增）。/qa/llm/ask 是同一 QaService 的兼容别名。
       // 两者都必须登记：本类末尾的 denyAll() 会让漏登记的新端点直接 403。
       "/qa/ask", "/qa/llm/ask",
+      // 示例问题（按图谱内容动态生成）：首页入口使用，仍需登录态。
+      "/qa/examples",
       // 多轮会话管理（M2）：创建/查询/历史/重置/关闭，全部只能操作自己的会话。
       "/qa/session", "/qa/session/**",
       "/wechat_logout"

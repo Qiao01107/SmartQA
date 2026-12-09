@@ -19,6 +19,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -70,19 +72,26 @@ public class RetrievalService {
 
   private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
+  /** 图谱证据快照格式：(主语)-[关系/属性]->(宾语)，用于判定该证据对应哪个方面。 */
+  private static final Pattern GRAPH_SNAPSHOT =
+      Pattern.compile("^\\(([^)]+)\\)-\\[([^\\]]+)]->\\(([^)]+)\\)$");
+
   private final WeChatReplyMapper weChatReplyMapper;
   private final GraphEvidenceService graphEvidenceService;
   private final TokenizerService tokenizerService;
   private final QueryNormalizer queryNormalizer;
+  private final IntentService intentService;
 
   public RetrievalService(WeChatReplyMapper weChatReplyMapper,
       GraphEvidenceService graphEvidenceService,
       TokenizerService tokenizerService,
-      QueryNormalizer queryNormalizer) {
+      QueryNormalizer queryNormalizer,
+      IntentService intentService) {
     this.weChatReplyMapper = weChatReplyMapper;
     this.graphEvidenceService = graphEvidenceService;
     this.tokenizerService = tokenizerService;
     this.queryNormalizer = queryNormalizer;
+    this.intentService = intentService;
   }
 
   /**
@@ -108,31 +117,27 @@ public class RetrievalService {
       log.warn("[检索] 分词失败，模板与图谱检索将不可用：{}", e.getClass().getSimpleName());
     }
 
-    // 1.5) 人员实体探测：知识库只覆盖通用知识（概念/定义/原理/术语），
-    //      不承担个人身份或属性查询——姓名可能重名，无法确认问的是哪一个人。
-    //      一旦命中人员姓名，编排层会直接回复「无法确认身份」，因此这里只需拿到姓名，
-    //      不需要、也不允许把个人属性带进证据集合。
-    if (!terms.isEmpty()) {
-      try {
-        result.setIdentityMentions(graphEvidenceService.findPersonMentions(terms));
-      } catch (RuntimeException e) {
-        // 图谱不可用时不影响其它来源；真正的来源故障会在图谱检索阶段记录。
-        log.warn("[检索] 人员实体探测失败，按未命中人员处理：{}", e.getClass().getSimpleName());
-      }
-    }
 
     // 2) FAQ 精确匹配（原文优先；原文未命中且归一化后不同时，再做一次归一化精确匹配）
     retrieveFaq(question, collected, result);
     // 3) 问题模板加权匹配（只产出证据，不写 directAnswer，理由见 retrieveTemplate 内的说明）
-    retrieveTemplate(terms, collected, result);
+    String templateQuestion = retrieveTemplate(terms, collected, result);
 
-    // 4) 图谱一跳关系
+    // 4) 图谱一跳关系 + 实体自身属性
     //    只给图谱补「问位说法 → 关系类型」（例如 他在哪个学院 → 所属），
     //    模板加权打分仍用未追加的 terms，避免改变既有召回率口径。
     retrieveGraph(question, withRelationHints(terms, question), collected, result);
 
-    // 5) 去重、排序、限量后回填
-    List<Evidence> finalEvidence = dedupAndLimit(collected);
+    // 5) 识别问题所问的方面，再据此过滤答非所问的证据。
+    //    顺序：问题里明确点到的图谱关系（如「张三的职称」）优先；
+    //    没有点名时才看问法线索（概念/特点/所属…）。这样「…是什么」不会盖掉关系名本身。
+    String explicitFacet = explicitFacet(collected, terms);
+    result.setAskedFacet(explicitFacet != null ? explicitFacet : intentService.detectFacet(question));
+    List<Evidence> facetFiltered =
+        filterByFacet(collected, result.getAskedFacet(), templateQuestion);
+
+    // 6) 去重、排序、限量后回填
+    List<Evidence> finalEvidence = dedupAndLimit(facetFiltered);
     for (Evidence evidence : finalEvidence) {
       evidence.setRetrievedAt(retrievedAt);
       if (evidence.getEvidenceId() == null) {
@@ -141,15 +146,147 @@ public class RetrievalService {
     }
     result.setEvidence(finalEvidence);
 
-    // 6) 没有 FAQ 直答且有图谱证据时，用真实三元组原文组织 DIRECT 答案（不调用模型）
-    if (!result.hasDirectAnswer()) {
-      String graphAnswer = composeGraphAnswer(finalEvidence);
-      if (graphAnswer != null) {
-        result.setDirectAnswer(graphAnswer);
-        result.setAnswerSourceType(SOURCE_GRAPH);
-      }
+    // 7) 直答只可能来自「过滤后仍存活」的证据：FAQ 精确命中，或图谱事实原文
+    applyDirectAnswer(result, finalEvidence);
+
+    // 8) 一无所获时准备兜底上下文：该实体到底收录了哪些方面、可以怎么问（都由图谱当前内容决定）
+    if (finalEvidence.isEmpty()) {
+      fillFallbackContext(result, terms);
     }
     return result;
+  }
+
+  /**
+   * 按「所问方面」过滤证据。
+   *
+   * <p>规则（{@code facet} 为空表示问题没有限定方面，原样返回）：
+   * <ul>
+   *   <li>图谱证据：三元组/属性的方面必须与所问方面一致；</li>
+   *   <li>FAQ 证据：用它自己绑定的问句判断方面，「问定义」的 FAQ 不会被拿去答「特点」；</li>
+   *   <li>模板证据：模板文本只有词权重，没有问法语义，问具体方面时一律不采用。</li>
+   * </ul>
+   */
+  private List<Evidence> filterByFacet(List<Evidence> collected, String facet,
+      String templateQuestion) {
+    if (facet == null || facet.isBlank()) {
+      return collected;
+    }
+    List<Evidence> kept = new ArrayList<>();
+    for (Evidence evidence : collected) {
+      String evidenceFacet = evidenceFacet(evidence, templateQuestion);
+      // 只丢弃「能证明是在答另一个方面」的证据；方面未知（元数据缺失）时保守保留，
+      // 避免因缺快照/三元组把本该可用的证据悄悄丢掉。
+      if (evidenceFacet == null || facet.equals(evidenceFacet)) {
+        kept.add(evidence);
+      }
+    }
+    return kept;
+  }
+
+  /** 证据自身对应的方面：图谱取关系名/属性名，FAQ/模板取它绑定的问句所问的方面。 */
+  private String evidenceFacet(Evidence evidence, String templateQuestion) {
+    if (evidence == null) {
+      return null;
+    }
+    if (SOURCE_GRAPH.equals(evidence.getSourceType())) {
+      return graphRelation(evidence);
+    }
+    if (SOURCE_FAQ.equals(evidence.getSourceType())) {
+      return intentService.detectFacet(evidence.getSourceSnapshot());
+    }
+    if (SOURCE_TEMPLATE.equals(evidence.getSourceType())) {
+      // 模板证据必须用它绑定的「标准问法」判方面，而不是模板的词权重串：
+      // 「什么是软件工程」这条问法不会因为模板里出现「软件/工程」就变成「特点」。
+      return intentService.detectFacet(templateQuestion);
+    }
+    return null;
+  }
+
+  /**
+   * 问题里明确点到、且图谱确实返回了的关系名（例如「张三的职称是什么」中的「职称」）。
+   *
+   * <p>为什么要它优先：这类问题已经用关系词限定了方面，再用「是什么」把它判成概念问题，
+   * 就会把「张三—职称」这条真实事实过滤掉，反而答不出东西。
+   */
+  private String explicitFacet(List<Evidence> collected, List<String> terms) {
+    if (terms == null || terms.isEmpty()) {
+      return null;
+    }
+    for (Evidence evidence : collected) {
+      if (!SOURCE_GRAPH.equals(evidence.getSourceType())) {
+        continue;
+      }
+      String relation = graphRelation(evidence);
+      if (relation != null && terms.contains(relation)) {
+        return relation;
+      }
+    }
+    return null;
+  }
+
+  /** 读取图谱证据的关系名/属性名：优先结构化三元组，其次快照。 */
+  private String graphRelation(Evidence evidence) {
+    if (evidence.getTriple() != null && !isBlank(evidence.getTriple().getRelation())) {
+      return evidence.getTriple().getRelation().trim();
+    }
+    String snapshot = evidence.getSourceSnapshot();
+    if (snapshot == null) {
+      return null;
+    }
+    Matcher matcher = GRAPH_SNAPSHOT.matcher(snapshot.trim());
+    return matcher.matches() ? matcher.group(2).trim() : null;
+  }
+
+  /**
+   * 确定本轮直答：FAQ 精确命中优先，其次图谱事实原文。
+   *
+   * <p>必须在方面过滤之后进行——否则被过滤掉的证据仍会留下答案，
+   * 「问特点」就又能拿到被挡下的定义。
+   */
+  private void applyDirectAnswer(RetrievalResult result, List<Evidence> evidence) {
+    for (Evidence item : evidence) {
+      if (SOURCE_FAQ.equals(item.getSourceType()) && !isBlank(item.getContent())) {
+        result.setDirectAnswer(item.getContent());
+        result.setAnswerSourceType(SOURCE_FAQ);
+        return;
+      }
+    }
+    String graphAnswer = composeGraphAnswer(evidence);
+    if (graphAnswer != null) {
+      result.setDirectAnswer(graphAnswer);
+      result.setAnswerSourceType(SOURCE_GRAPH);
+    }
+  }
+
+  /** 兜底上下文：告诉用户知识库实际收录了什么，避免把「没这个方面」说成「什么都不知道」。 */
+  private void fillFallbackContext(RetrievalResult result, List<String> terms) {
+    try {
+      String entity = graphEvidenceService.resolveEntityName(terms);
+      result.setResolvedEntity(entity);
+      List<String> examples = new ArrayList<>();
+      if (entity != null) {
+        List<String> facets = graphEvidenceService.facetsOf(entity);
+        result.setAvailableFacets(facets);
+        // 先用「这个实体自己」的方面发问，用户下一句可以直接改问法，而不是跳到无关实体上。
+        for (String facet : facets) {
+          examples.add(entity + "的" + facet + "是什么");
+          if (examples.size() >= 3) {
+            break;
+          }
+        }
+      }
+      for (String example : graphEvidenceService.examples(3)) {
+        if (examples.size() >= 3) {
+          break;
+        }
+        if (!examples.contains(example)) {
+          examples.add(example);
+        }
+      }
+      result.setExampleQuestions(examples);
+    } catch (RuntimeException e) {
+      log.warn("[检索] 兜底上下文生成失败，按通用提示处理：{}", e.getClass().getSimpleName());
+    }
   }
 
   private void retrieveFaq(String question, List<Evidence> collected, RetrievalResult result) {
@@ -194,8 +331,7 @@ public class RetrievalService {
 
     result.getSources().add(
         new RetrievalSource(SOURCE_FAQ, SourceStatus.OK, 1, "命中标准答案"));
-    result.setDirectAnswer(evidence.getContent());
-    result.setAnswerSourceType(SOURCE_FAQ);
+    // 直答不在这里写：还要经过「方面过滤」，被过滤掉的 FAQ 不得留下答案。
   }
 
   /** 在有效 FAQ 中按归一化文本精确匹配（去标点/全角半角差异），仍然要求「完全相等」。 */
@@ -222,11 +358,11 @@ public class RetrievalService {
    * 因此命中结果交给上层（证据门禁 → 生成/降级）使用，不参与「谁先占到直答」的竞争。
    * 需要直接给出答案的场合由 FAQ 精确命中与图谱三元组承担。
    */
-  private void retrieveTemplate(List<String> terms, List<Evidence> collected,
+  private String retrieveTemplate(List<String> terms, List<Evidence> collected,
       RetrievalResult result) {
     if (terms.isEmpty()) {
       result.getSources().add(RetrievalSource.failed(SOURCE_TEMPLATE, "分词不可用，模板匹配未执行"));
-      return;
+      return null;
     }
     try {
       List<QuestionTemplate> templates = weChatReplyMapper.findActiveTemplates(MAX_TEMPLATES);
@@ -242,13 +378,13 @@ public class RetrievalService {
       }
       if (best == null || bestWeight < TEMPLATE_MATCH_THRESHOLD) {
         result.getSources().add(RetrievalSource.empty(SOURCE_TEMPLATE, "没有达到命中阈值的模板"));
-        return;
+        return null;
       }
       Question question = weChatReplyMapper.findActiveQuestionById(best.getId());
       if (question == null || isBlank(question.getAnswer())) {
         // 模板指向的问题已停用或无答案：不算命中，也不返回空答案。
         result.getSources().add(RetrievalSource.empty(SOURCE_TEMPLATE, "命中的模板没有有效答案"));
-        return;
+        return null;
       }
       Evidence evidence = new Evidence();
       evidence.setSourceType(SOURCE_TEMPLATE);
@@ -270,9 +406,12 @@ public class RetrievalService {
       // 但它绑定的答案是「软件工程是什么」——一旦让它写 directAnswer，问题就被答成定义，
       // 同一轮检索到的图谱三元组（计算机学院开设软件工程）永远进不了答案。
       // 直答只保留给两种确定性更高的来源：FAQ 精确命中（问句完全相同）与图谱三元组。
+      // 返回它绑定的标准问法：上层要用这句话判断模板答的是哪个方面（问定义 ≠ 问特点）。
+      return question.getQuestion();
     } catch (RuntimeException e) {
       log.warn("[检索] 模板查询失败：{}", e.getClass().getSimpleName());
       result.getSources().add(RetrievalSource.failed(SOURCE_TEMPLATE, "问题模板查询失败"));
+      return null;
     }
   }
 

@@ -24,17 +24,26 @@ public class RetrievalResult {
   private List<RetrievalSource> sources = new ArrayList<>();
 
   /**
-   * 问题中出现的「人员实体」名称。
+   * 本轮问题在知识图谱中解析到的实体名（未命中为 null）。
    *
-   * <p>知识库的范围是通用知识（概念、定义、原理、术语），不承担个人身份或属性查询：
-   * 姓名可能重名，无法确认问的是哪一个人。只要命中人员节点，编排层就不再使用任何证据作答，
-   * 而是明确回复「无法确认身份」。这里只记录名称，不记录任何个人属性。
+   * <p>只用于「没有可用证据时」告诉用户知识库到底收录了什么，不参与答案生成：
+   * 命中实体并不意味着一定有答案，答案仍然只由真实证据决定。
    */
-  private List<String> identityMentions = new ArrayList<>();
+  private String resolvedEntity;
 
-  public boolean hasIdentityMentions() {
-    return identityMentions != null && !identityMentions.isEmpty();
-  }
+  /**
+   * 问题问的是实体的哪个「方面」（关系类型或属性名），由图谱实际存在的词表决定。
+   *
+   * <p>为 null 表示问题没有限定方面（例如只问了实体本身）。
+   * 该值用于过滤「答非所问」的证据：问「特点」时不能拿「定义」的答案顶上。
+   */
+  private String askedFacet;
+
+  /** 目标实体在图谱中实际拥有的方面（仅在没有可用证据时填充，用于兜底说明）。 */
+  private List<String> availableFacets = new ArrayList<>();
+
+  /** 由图谱内容动态生成的示例问题（仅在没有可用证据时填充）。 */
+  private List<String> examples = new ArrayList<>();
 
   public boolean hasDirectAnswer() {
     return directAnswer != null && !directAnswer.isBlank();
@@ -85,11 +94,35 @@ public class RetrievalResult {
     this.sources = sources == null ? new ArrayList<>() : sources;
   }
 
-  public List<String> getIdentityMentions() {
-    return identityMentions;
+  public String getResolvedEntity() {
+    return resolvedEntity;
   }
 
-  public void setIdentityMentions(List<String> identityMentions) {
-    this.identityMentions = identityMentions == null ? new ArrayList<>() : identityMentions;
+  public void setResolvedEntity(String resolvedEntity) {
+    this.resolvedEntity = resolvedEntity;
+  }
+
+  public String getAskedFacet() {
+    return askedFacet;
+  }
+
+  public void setAskedFacet(String askedFacet) {
+    this.askedFacet = askedFacet;
+  }
+
+  public List<String> getAvailableFacets() {
+    return availableFacets;
+  }
+
+  public void setAvailableFacets(List<String> availableFacets) {
+    this.availableFacets = availableFacets == null ? new ArrayList<>() : availableFacets;
+  }
+
+  public List<String> getExampleQuestions() {
+    return examples;
+  }
+
+  public void setExampleQuestions(List<String> examples) {
+    this.examples = examples == null ? new ArrayList<>() : examples;
   }
 }

@@ -6,12 +6,16 @@ import com.example.springboot.dto.QaStatus;
 import com.example.springboot.dto.ResultType;
 import com.example.springboot.security.AuthContext;
 import com.example.springboot.service.ConversationService;
+import com.example.springboot.service.GraphEvidenceService;
 import com.example.springboot.service.RateLimitService;
+import java.util.List;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -40,13 +44,20 @@ public class QaController {
 
   private static final long RATE_WINDOW_MILLIS = 60_000L;
 
+  /** 示例问题的默认条数与上限：示例只是入口引导，不需要一次给太多。 */
+  private static final int DEFAULT_EXAMPLE_COUNT = 4;
+  private static final int MAX_EXAMPLE_COUNT = 8;
+
   private final ConversationService conversationService;
   private final RateLimitService rateLimitService;
+  private final GraphEvidenceService graphEvidenceService;
 
   public QaController(ConversationService conversationService,
-      RateLimitService rateLimitService) {
+      RateLimitService rateLimitService,
+      GraphEvidenceService graphEvidenceService) {
     this.conversationService = conversationService;
     this.rateLimitService = rateLimitService;
+    this.graphEvidenceService = graphEvidenceService;
   }
 
   /**
@@ -78,5 +89,29 @@ public class QaController {
 
     QaResponse response = conversationService.ask(request, userId);
     return ResponseEntity.status(response.getCode()).body(response);
+  }
+
+  /**
+   * 示例问题：按图谱当前内容实时生成，不写死任何演示问题。
+   *
+   * <p>图谱里登记了哪些实体、哪些关系/属性，这里就返回对应问法；因此示例永远可答，
+   * 不会出现「示例能点、系统答不上」的假演示。
+   *
+   * <p>示例只是入口装饰：图谱不可用时返回空数组，由前端回落，
+   * 不能因为示例取不到而让首页报错。
+   *
+   * @param limit 需要的条数（默认 {@value #DEFAULT_EXAMPLE_COUNT}，上限 {@value #MAX_EXAMPLE_COUNT}）
+   */
+  @GetMapping("/qa/examples")
+  public ResponseEntity<List<String>> examples(
+      @RequestParam(value = "limit", required = false) Integer limit) {
+    int cap = limit == null
+        ? DEFAULT_EXAMPLE_COUNT
+        : Math.max(1, Math.min(limit, MAX_EXAMPLE_COUNT));
+    try {
+      return ResponseEntity.ok(graphEvidenceService.examples(cap));
+    } catch (RuntimeException e) {
+      return ResponseEntity.ok(List.of());
+    }
   }
 }

@@ -52,14 +52,16 @@ var RESULT_TEXT = {
 /**
  * 证据不足的界面文案。
  *
- * 知识库只覆盖通用知识；问到具体人员时后端会以 IDENTITY_UNCONFIRMED 拒答，
- * 这与「库里确实没有依据」是两回事，文案要分开，否则用户会以为再问一次就能查到。
+ * 问具体人员时后端已改为按「问题所问方面」判定（不再单独产出人员拒答码），
+ * 但历史消息里仍可能存有 IDENTITY_UNCONFIRMED，这里保留对应文案，避免旧记录显示错。
  */
 function insufficientText(item) {
     if (item && item.errorCode === 'IDENTITY_UNCONFIRMED') {
         return '无法确认具体人员身份，已拒答';
     }
-    return RESULT_TEXT.INSUFFICIENT;
+    // 后端会给出动态说明（已收录哪些方面 / 可以怎么问），提示条优先展示它；
+    // 气泡只保留一句短标签，避免同屏两段长文案重复。
+    return '知识库中未找到可支撑该问题的依据';
 }
 
 /**
@@ -83,6 +85,8 @@ function statusText(item) {
         case 'FALLBACK':
             return RESULT_TEXT.FALLBACK;
         case 'INSUFFICIENT':
+            // 后端会给出动态说明（已收录哪些方面 / 可以怎么问），提示条优先展示它；
+            // 气泡只保留一句短标签，避免同屏两段长文案重复。
             return insufficientText(item);
         case 'ERROR':
             return errorText(item);
@@ -439,6 +443,31 @@ function closeSession(sessionId, callback) {
 }
 
 /**
+ * 示例问题：后端按图谱当前内容实时生成，前端不维护任何写死的示例。
+ * 取不到时返回空数组，由页面决定是否回落，不影响问答主流程。
+ */
+function fetchExamples(limit, callback) {
+    if (typeof limit === 'function') {
+        callback = limit;
+        limit = 4;
+    }
+    request({
+        url: baseUrl + '/qa/examples?limit=' + (limit || 4),
+        method: 'GET',
+        success: function (res) {
+            if (!isSuccess(res)) {
+                callback(null, []);
+                return;
+            }
+            callback(null, Array.isArray(res.data) ? res.data : []);
+        },
+        fail: function () {
+            callback(null, []);
+        }
+    });
+}
+
+/**
  * 当前用户的收藏列表。
  * 一次取回后本地比对，避免逐条消息调用 /get_collectible（几十条消息会打几十个请求）。
  */
@@ -496,6 +525,7 @@ module.exports = {
     ask,
     resetContext,
     closeSession,
+    fetchExamples,
     listCollectibles,
     setCollectible
 };

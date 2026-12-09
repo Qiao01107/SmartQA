@@ -81,7 +81,7 @@ mvn test  →  Tests run: 279, Failures: 0, Errors: 0, Skipped: 9  BUILD SUCCESS
 ```
 张三的职称是什么        → INSUFFICIENT / IDENTITY_UNCONFIRMED，evidence=0
 软件工程的定义是什么    → SUCCESS / DIRECT
-计算机学院开设了什么专业 → SUCCESS / DIRECT，答「计算机学院的开设是软件工程」
+计算机学院开设了什么专业 → SUCCESS / DIRECT，答「计算机学院开设软件工程」
 计算机学院的院长是谁    → INSUFFICIENT / INSUFFICIENT_EVIDENCE
 ```
 
@@ -97,3 +97,54 @@ mvn test  →  Tests run: 279, Failures: 0, Errors: 0, Skipped: 9  BUILD SUCCESS
 | 提交 | 内容 |
 |---|---|
 | 本次提交 | `feat(qt): restrict knowledge base to general knowledge, refuse person lookups` |
+
+---
+
+## 八、后续调整（2026-12-08）：取消「按姓名拒答」，改为按图谱事实动态作答
+
+> 本节**取代**上文第二、三节中「命中人员姓名即拒答」的行为描述，其余章节（来源隔离、
+> 证据可追溯、不伪造来源）继续有效。
+
+### 8.1 为什么要改
+
+原实现只要问题里出现图谱登记过的姓名，就在 `DIRECT` 判定之前直接返回
+`200 + INSUFFICIENT + IDENTITY_UNCONFIRMED` 并清空证据。这带来三个问题：
+
+1. **固定命中**：能不能答不取决于知识库有没有这条事实，而取决于问题里有没有那个名字，
+   演示对象一旦被写进图谱，问答行为就被写死了；
+2. **答非所问被掩盖**：模板 `软件_0.4#工程_0.4` 会把「软件工程的特点」满分命中到
+   「什么是软件工程」的定义上——用户问特点，系统答定义，是另一种「固定答案」；
+3. **无法反映图谱能力**：演示里大量问题会被同一条拒答话术吃掉，看不出图谱问答到底能做什么。
+
+### 8.2 现在的规则
+
+| 环节 | 规则 |
+|---|---|
+| 实体识别 | 节点 `name` 与候选短语完全相等，长词优先，同名按度数消歧（不变） |
+| 方面识别 | `IntentService` 只看问法判断「问的是哪个方面」（概念/特点/作用/所属/开设/组成）；问题里直接点到的图谱关系（如「张三的职称」）优先于泛问线索「是什么」 |
+| 证据取舍 | 图谱证据的方面必须与所问方面一致；FAQ 用它自己绑定的问句判方面；模板用其绑定的标准问法判方面，问具体方面时不再顶替 |
+| 属性事实 | 节点属性（如 `概念`、`特点`）与关系一样作为证据，内容为「实体 + 的 + 属性 + 是 + 值」 |
+| 直答 | 只在过滤之后产生：FAQ 精确命中，或图谱事实原文 |
+| 兜底 | 没有证据时，说明该实体「已收录哪些方面」并给出由图谱实时生成的示例问题 |
+| 人员问题 | 不再特殊处理：图谱有事实就答，没有就走同一条兜底，不存在按姓名的固定分支 |
+
+### 8.3 行为对照（调整后）
+
+```
+软件工程的概念           → SUCCESS / DIRECT（图谱属性存在时）或模板答案（问法一致时）
+软件工程的特点           → 图谱有「特点」→ DIRECT；没有 → INSUFFICIENT + 「已收录：概念、所属…」
+张三的职称是什么         → 图谱有该关系 → SUCCESS / DIRECT；没有 → 同一套兜底说明
+计算机学院开设了什么专业 → SUCCESS / DIRECT，答「计算机学院开设软件工程」
+```
+
+### 8.4 相关文件
+
+| 文件 | 改动 |
+|---|---|
+| `service/IntentService.java` | 新增：问法线索 → 方面名（只看问法，不依赖图谱词表，避免图谱缺某方面时退回固定答案） |
+| `service/GraphEvidenceService.java` | 新增：实体属性证据、实体方面查询、图谱示例问题；删除人员探测 |
+| `service/RetrievalService.java` | 按所问方面过滤证据；直答改到过滤之后计算；无证据时补兜底上下文 |
+| `service/QaService.java` | 删除 `identityUnconfirmed` 分支与固定拒答文案；证据不足改为动态兜底 |
+| `service/IdentityGuard.java` | 删除（不再有按姓名的启发式判定） |
+| `controller/QaController.java` | 新增 `GET /qa/examples`，按图谱内容生成示例问题 |
+| `database/optional-demo-knowledge.cypher` | 可选：补充「软件工程」的概念/特点，不导入则走兜底 |

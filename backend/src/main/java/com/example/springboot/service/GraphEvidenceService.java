@@ -56,6 +56,9 @@ public class GraphEvidenceService {
   /** 检索方式标识，写入 Evidence 供审计核对。 */
   public static final String RETRIEVAL_METHOD = "NEO4J_ENTITY_RELATION";
 
+  /** 检索方式标识：实体自身属性（与关系证据区分，便于上层按「方面」取舍）。 */
+  public static final String RETRIEVAL_METHOD_PROPERTY = "NEO4J_ENTITY_PROPERTY";
+
   /** 三元组方向：实体是主语。 */
   public static final String DIRECTION_OUTGOING = "OUTGOING";
 
@@ -135,19 +138,44 @@ public class GraphEvidenceService {
           + "LIMIT $limit";
 
   /**
-   * 人员实体探测：只回答「问题里是否出现了知识库登记过的人员姓名」。
+   * 实体自身属性：关系之外的第二类结构化事实（例如 软件工程-[概念]->…）。
    *
-   * <p>知识库只覆盖通用知识，不承担个人身份/属性查询（姓名可能重名，无法唯一确认）。
-   * 这里只取姓名用于判定「身份无法确认」，<b>不返回任何个人属性</b>，
-   * 也不参与回答内容生成。
+   * <p>属性名同样来自图谱本身（{@code keys(n)}），代码不预设「概念/特点」这类词：
+   * 图谱里登记了哪些属性，问答就能回答哪些方面。
    */
-  private static final String PERSON_CYPHER =
-      "MATCH (n) "
-          + "WHERE n.name IN $names AND any(l IN labels(n) WHERE toLower(l) = 'person') "
-          + "RETURN DISTINCT n.name AS name LIMIT $limit";
+  private static final String PROPERTY_CYPHER =
+      "MATCH (n) WHERE n.bid = $bid "
+          + "RETURN n.name AS subject, properties(n) AS props";
 
-  /** 单轮最多识别多少个人员姓名。 */
-  private static final int MAX_PERSON_MENTIONS = 5;
+  /** 不作为「方面」暴露的技术字段（图谱内部标识，不是知识）。 */
+  private static final Set<String> TECHNICAL_PROPERTIES = Set.of(
+      "name", "bid", "id", "createdAt", "updatedAt", "createTime", "updateTime");
+
+  /** 实体已有的方面（出向关系类型 + 自身属性名）。 */
+  private static final String ENTITY_FACETS_CYPHER =
+      "MATCH (a) WHERE a.name = $name AND a.bid IS NOT NULL "
+          + "OPTIONAL MATCH (a)-[r]->(b) "
+          + "WITH a, collect(DISTINCT type(r)) AS rels "
+          + "RETURN rels, keys(a) AS props LIMIT 1";
+
+  /** 生成示例问题用的关系事实（排除人员节点：示例只展示知识性问题）。 */
+  private static final String EXAMPLE_RELATION_CYPHER =
+      "MATCH (a)-[r]->(b) "
+          + "WHERE a.bid IS NOT NULL AND a.name IS NOT NULL AND b.name IS NOT NULL "
+          + "AND NOT any(l IN labels(a) WHERE toLower(l) = 'person') "
+          + "RETURN a.name AS subject, type(r) AS facet LIMIT $limit";
+
+  /** 生成示例问题用的属性事实。 */
+  private static final String EXAMPLE_PROPERTY_CYPHER =
+      "MATCH (n) WHERE n.bid IS NOT NULL AND n.name IS NOT NULL "
+          + "AND NOT any(l IN labels(n) WHERE toLower(l) = 'person') "
+          + "RETURN n.name AS subject, keys(n) AS props LIMIT $limit";
+
+  /** 每个实体最多取多少条属性证据。 */
+  private static final int MAX_PROPERTIES_PER_ENTITY = 3;
+
+  /** 单个属性值写进证据时的最大长度，避免长文本撑爆答案。 */
+  private static final int MAX_PROPERTY_VALUE_LENGTH = 120;
 
   private final Driver driver;
   private final QueryNormalizer queryNormalizer;
@@ -193,38 +221,59 @@ public class GraphEvidenceService {
   }
 
   /**
-   * 探测问题中出现的人员姓名（仅用于「无法确认身份」判定）。
+   * 解析问题中的实体名（只返回一个：与检索一致的长词优先、度数消歧）。
    *
-   * <p>只做姓名精确匹配，不做模糊匹配：模糊匹配会把普通名词误判成人名。
-   * 图谱不可用时直接抛出，由检索层按来源失败处理，不影响其它来源。
-   *
-   * @param terms 归一化后的分词
-   * @return 命中的人员姓名；没有命中返回空列表
+   * <p>仅在「没有可用证据」时被调用一次，用于告诉用户知识库收录了该实体的哪些方面。
    */
-  public List<String> findPersonMentions(List<String> terms) {
-    List<String> relationWords = distinct(terms);
-    if (relationWords.isEmpty()) {
-      return List.of();
+  public String resolveEntityName(List<String> terms) {
+    List<String> words = distinct(terms);
+    if (words.isEmpty()) {
+      return null;
     }
-    List<String> phrases = queryNormalizer.candidatePhrases(relationWords);
+    List<String> phrases = queryNormalizer.candidatePhrases(words);
     if (phrases.isEmpty()) {
-      return List.of();
+      return null;
     }
     try (Session session = driver.session()) {
-      Result result = session.run(PERSON_CYPHER,
-          parameters("names", phrases, "limit", MAX_PERSON_MENTIONS));
-      List<String> names = new ArrayList<>();
-      while (result.hasNext() && names.size() < MAX_PERSON_MENTIONS) {
-        String name = text(result.next(), "name");
-        if (name != null && !names.contains(name)) {
-          names.add(name);
-        }
-      }
-      return names;
+      List<EntityNode> entities = resolveEntities(session, phrases);
+      return entities.isEmpty() ? null : entities.get(0).name;
     }
   }
 
-  /** 按指定方向查询各实体的一跳关系，结果去重后累加到 evidence。 */
+  /**
+   * 某个实体在图谱中实际拥有的方面（出向关系类型 + 自身属性名）。
+   *
+   * @param entityName 实体名，可为 null
+   * @return 去重后的方面列表；实体不存在或查询失败返回空列表
+   */
+  public List<String> facetsOf(String entityName) {
+    if (entityName == null || entityName.isBlank()) {
+      return List.of();
+    }
+    try (Session session = driver.session()) {
+      Result result = session.run(ENTITY_FACETS_CYPHER, parameters("name", entityName));
+      if (!result.hasNext()) {
+        return List.of();
+      }
+      Record record = result.next();
+      Set<String> facets = new LinkedHashSet<>();
+      Value rels = record.get("rels");
+      if (rels != null && !rels.isNull()) {
+        for (Value item : rels.values()) {
+          addFacet(facets, item.isNull() ? null : item.asString());
+        }
+      }
+      Value props = record.get("props");
+      if (props != null && !props.isNull()) {
+        for (Value item : props.values()) {
+          addFacet(facets, item.isNull() ? null : item.asString());
+        }
+      }
+      return new ArrayList<>(facets);
+    }
+  }
+
+  /** 按指定方向查询各实体的一跳关系与自身属性，结果去重后累加到 evidence。 */
   private void collect(Session session, List<EntityNode> entities, List<String> relationWords,
       boolean incoming, List<Evidence> evidence, Set<String> seen) {
     for (EntityNode entity : entities) {
@@ -237,7 +286,76 @@ public class GraphEvidenceService {
           evidence.add(item);
         }
       }
+      // 实体自身属性：关系之外的知识（例如「软件工程的概念」）。
+      // 是否采用由检索层按「问题所问方面」决定，这里只如实召回。
+      for (Evidence item : queryProperties(session, entity)) {
+        if (seen.add(item.getSourceId())) {
+          evidence.add(item);
+        }
+      }
     }
+  }
+
+  /**
+   * 按图谱实际内容生成示例问题。
+   *
+   * <p>不写死任何问题：关系事实生成「实体 + 的 + 关系 + 是什么」，属性事实生成
+   * 「实体 + 的 + 属性 + 是什么」。因此示例永远与当前图谱一致，
+   * 不会出现「示例里问了、系统答不上」的假演示。
+   *
+   * @param limit 最多返回多少条
+   * @return 示例问题；图谱为空或查询失败时返回空列表（调用方需容忍）
+   */
+  public List<String> examples(int limit) {
+    int cap = Math.max(1, Math.min(limit, 10));
+    Set<String> examples = new LinkedHashSet<>();
+    try (Session session = driver.session()) {
+      Result props = session.run(EXAMPLE_PROPERTY_CYPHER, parameters("limit", cap * 3));
+      while (props.hasNext() && examples.size() < cap) {
+        Record record = props.next();
+        String subject = text(record, "subject");
+        if (subject == null) {
+          continue;
+        }
+        Value keys = record.get("props");
+        if (keys == null || keys.isNull()) {
+          continue;
+        }
+        for (Value item : keys.values()) {
+          if (examples.size() >= cap) {
+            break;
+          }
+          String facet = item.isNull() ? null : item.asString();
+          if (facet == null || TECHNICAL_PROPERTIES.contains(facet)) {
+            continue;
+          }
+          examples.add(subject + "的" + facet + "是什么");
+        }
+      }
+      if (examples.size() < cap) {
+        Result rels = session.run(EXAMPLE_RELATION_CYPHER, parameters("limit", cap * 3));
+        while (rels.hasNext() && examples.size() < cap) {
+          Record record = rels.next();
+          String subject = text(record, "subject");
+          String facet = text(record, "facet");
+          if (subject != null && facet != null) {
+            examples.add(subject + "的" + facet + "是什么");
+          }
+        }
+      }
+    }
+    return new ArrayList<>(examples);
+  }
+
+  private void addFacet(Set<String> target, String facet) {
+    if (facet == null) {
+      return;
+    }
+    String trimmed = facet.trim();
+    if (trimmed.isEmpty() || TECHNICAL_PROPERTIES.contains(trimmed)) {
+      return;
+    }
+    target.add(trimmed);
   }
 
   /** 解析实体：候选短语按「长词优先」逐个尝试，同名多节点按度数消歧。 */
@@ -338,6 +456,69 @@ public class GraphEvidenceService {
     String template = RELATION_SENTENCE_TEMPLATES.getOrDefault(relation,
         DEFAULT_SENTENCE_TEMPLATE);
     return String.format(template, subject, relation, object);
+  }
+
+  /**
+   * 实体自身属性证据（最多 {@value #MAX_PROPERTIES_PER_ENTITY} 条）。
+   *
+   * <p>内容只用「实体 + 的 + 属性名 + 是 + 真实属性值」，不补任何推断；
+   * 技术字段（name/bid 等）不参与，避免把图谱内部标识当成知识。
+   */
+  private List<Evidence> queryProperties(Session session, EntityNode entity) {
+    Result result = session.run(PROPERTY_CYPHER, parameters("bid", entity.bid));
+    List<Evidence> list = new ArrayList<>();
+    if (!result.hasNext()) {
+      return list;
+    }
+    Record record = result.next();
+    String subject = text(record, "subject");
+    Value props = record.get("props");
+    if (subject == null || props == null || props.isNull()) {
+      return list;
+    }
+    for (String key : props.keys()) {
+      if (list.size() >= MAX_PROPERTIES_PER_ENTITY) {
+        break;
+      }
+      if (TECHNICAL_PROPERTIES.contains(key)) {
+        continue;
+      }
+      Value value = props.get(key);
+      if (value == null || value.isNull()) {
+        continue;
+      }
+      String text = propertyText(value);
+      if (text == null || text.isBlank()) {
+        continue;
+      }
+      Evidence item = new Evidence();
+      item.setSourceType(SOURCE_TYPE);
+      item.setSourceId("bid:" + entity.bid + "|prop:" + key + "|bid:" + entity.bid);
+      item.setContent(subject + "的" + key + "是" + text);
+      item.setScore(null);
+      item.setRetrievalMethod(RETRIEVAL_METHOD_PROPERTY);
+      item.setSourceVersion(null);
+      item.setSourceSnapshot("(" + subject + ")-[" + key + "]->(" + shorten(text) + ")");
+      list.add(item);
+    }
+    return list;
+  }
+
+  /** 只接受标量属性值；容器/节点类型不是「知识」，直接跳过。 */
+  private String propertyText(Value value) {
+    if (value.type().name().startsWith("LIST") || value.type().name().startsWith("MAP")
+        || value.type().name().startsWith("NODE") || value.type().name().startsWith("RELATIONSHIP")
+        || value.type().name().startsWith("PATH")) {
+      return null;
+    }
+    String text = value.asString();
+    return text == null ? null : text.trim();
+  }
+
+  private String shorten(String text) {
+    return text.length() <= MAX_PROPERTY_VALUE_LENGTH
+        ? text
+        : text.substring(0, MAX_PROPERTY_VALUE_LENGTH);
   }
 
   /**

@@ -698,6 +698,7 @@ Page({
             success: function (res) {
                 var list = Array.isArray(res.data) ? res.data : [];
                 if (!list.length) {
+                    that.loadExampleQuestions();
                     return;
                 }
                 var questions = list.slice(0, 4).map(function (item) {
@@ -705,6 +706,23 @@ Page({
                 });
                 that.setData({ hotQuestions: questions, hotyes: 1 });
             }
+        });
+    },
+
+    /**
+     * 示例问题兜底：内容由后端按当前图谱实时生成，前端不写死任何问题。
+     * 图谱里没有的方面不会被示例承诺，因此「示例点得动」与「系统答得出」始终一致。
+     */
+    loadExampleQuestions: function () {
+        var that = this;
+        qa.fetchExamples(4, function (err, list) {
+            if (err || !list || !list.length) {
+                return;
+            }
+            var questions = list.map(function (text) {
+                return { question: text, answer: '' };
+            });
+            that.setData({ hotQuestions: questions, hotyes: 1 });
         });
     },
 
