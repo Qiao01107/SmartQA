@@ -2,17 +2,14 @@ package com.example.springboot.service;
 
 import com.example.springboot.entity.WebUsers;
 import com.example.springboot.security.PasswordPolicy;
-import com.zhenzi.sms.ZhenziSmsClient;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
@@ -41,31 +38,30 @@ public class PasswordResetService {
 
   private static final int MAX_ATTEMPTS = 5;
 
+  /** 同一账号两次申请的最小间隔：避免验证码接口被刷、产生真实短信费用。 */
+  private static final Duration MIN_SEND_INTERVAL = Duration.ofSeconds(60);
+
+  /** 同一账号的发送统计窗口与次数上限。 */
+  private static final Duration SEND_WINDOW = Duration.ofHours(1);
+
+  private static final int MAX_SENDS_PER_WINDOW = 5;
+
   private static final SecureRandom RANDOM = new SecureRandom();
 
   private final WebLoginService webLoginService;
 
-  private final String smsApiUrl;
-
-  private final String smsAppId;
-
-  private final String smsAppSecret;
-
-  private final String smsTemplateId;
+  /** 短信通道：生产走榛子云，测试可替换为替身。 */
+  private final SmsGateway smsGateway;
 
   /** account → 验证码记录。 */
   private final Map<String, ResetCode> codes = new ConcurrentHashMap<>();
 
-  public PasswordResetService(WebLoginService webLoginService,
-      @Value("${ZHENZI_SMS_URL:https://sms_developer.zhenzikj.com}") String smsApiUrl,
-      @Value("${ZHENZI_SMS_APP_ID:}") String smsAppId,
-      @Value("${ZHENZI_SMS_APP_SECRET:}") String smsAppSecret,
-      @Value("${ZHENZI_SMS_TEMPLATE_ID:7385}") String smsTemplateId) {
+  /** account → 最近一次签发时间与当小时计数，用于短信发送频率限制。 */
+  private final Map<String, SendStat> sendStats = new ConcurrentHashMap<>();
+
+  public PasswordResetService(WebLoginService webLoginService, SmsGateway smsGateway) {
     this.webLoginService = webLoginService;
-    this.smsApiUrl = smsApiUrl;
-    this.smsAppId = smsAppId;
-    this.smsAppSecret = smsAppSecret;
-    this.smsTemplateId = smsTemplateId;
+    this.smsGateway = smsGateway;
   }
 
   /**
@@ -82,10 +78,14 @@ public class PasswordResetService {
     if (user == null || user.getPhone() == null || !user.getPhone().equals(phoneNumber)) {
       return result(false, "账号与手机号不匹配");
     }
-    if (isBlank(smsAppId) || isBlank(smsAppSecret)) {
+    if (!smsGateway.isConfigured()) {
       log.warn("[Reset] 榛子云短信未配置（ZHENZI_SMS_APP_ID/SECRET 为空），"
           + "已拒绝签发验证码，密码重置流程不可用。");
       return result(false, "短信服务未配置，暂时无法通过短信重置密码，请联系超级管理员");
+    }
+    String rateLimitHint = checkSendRate(account);
+    if (rateLimitHint != null) {
+      return result(false, rateLimitHint);
     }
 
     String code = String.format("%06d", RANDOM.nextInt(1_000_000));
@@ -93,6 +93,7 @@ public class PasswordResetService {
     if (!sent) {
       return result(false, "验证码发送失败，请稍后重试");
     }
+    recordSent(account);
     codes.put(account, new ResetCode(code, Instant.now().plus(CODE_TTL)));
     log.info("[Reset] 已为账号 {} 签发重置验证码（有效期 {} 分钟，日志不记录验证码明文）",
         account, CODE_TTL.toMinutes());
@@ -141,20 +142,52 @@ public class PasswordResetService {
     return result(true, "密码重置成功，请使用新密码登录");
   }
 
-  private boolean sendSms(String phoneNumber, String code) {
-    try {
-      String apiUrl = isBlank(smsApiUrl) ? "https://sms_developer.zhenzikj.com" : smsApiUrl;
-      ZhenziSmsClient client = new ZhenziSmsClient(apiUrl, smsAppId, smsAppSecret);
-      Map<String, Object> params = new HashMap<>();
-      params.put("number", phoneNumber);
-      params.put("templateId", smsTemplateId);
-      params.put("templateParams", new String[] {code, "5"});
-      client.send(params);
-      return true;
-    } catch (Exception e) {
-      log.error("[Reset] 短信发送异常：{}", e.getMessage());
-      return false;
+  /**
+   * 检查发送频率。
+   *
+   * <p>找回密码接口无需登录，若不限流，攻击者只要知道「账号 + 手机号」就能反复触发
+   * 真实短信，既产生费用也构成骚扰。这里按账号做两道限制：60 秒一次、每小时 5 次。
+   *
+   * @return 命中限制时的提示文案；允许发送返回 {@code null}
+   */
+  private String checkSendRate(String account) {
+    SendStat stat = sendStats.get(account);
+    if (stat == null) {
+      return null;
     }
+    Instant now = Instant.now();
+    if (stat.lastSentAt != null) {
+      long elapsed = Duration.between(stat.lastSentAt, now).toSeconds();
+      if (elapsed < MIN_SEND_INTERVAL.toSeconds()) {
+        long wait = MIN_SEND_INTERVAL.toSeconds() - elapsed;
+        return String.format("验证码请求过于频繁，请 %d 秒后再试", Math.max(wait, 1));
+      }
+    }
+    if (stat.windowStart == null
+        || Duration.between(stat.windowStart, now).compareTo(SEND_WINDOW) >= 0) {
+      return null;
+    }
+    if (stat.sentInWindow >= MAX_SENDS_PER_WINDOW) {
+      return "验证码申请次数过多，请 1 小时后再试";
+    }
+    return null;
+  }
+
+  /** 记录一次成功发送，用于下一次频率判定。 */
+  private void recordSent(String account) {
+    Instant now = Instant.now();
+    SendStat stat = sendStats.computeIfAbsent(account, key -> new SendStat());
+    if (stat.windowStart == null
+        || Duration.between(stat.windowStart, now).compareTo(SEND_WINDOW) >= 0) {
+      stat.windowStart = now;
+      stat.sentInWindow = 0;
+    }
+    stat.sentInWindow++;
+    stat.lastSentAt = now;
+  }
+
+  private boolean sendSms(String phoneNumber, String code) {
+    return smsGateway.send(phoneNumber, code);
   }
 
   private static Map<String, Object> result(boolean success, String message) {
@@ -166,6 +199,16 @@ public class PasswordResetService {
 
   private static boolean isBlank(String value) {
     return value == null || value.trim().isEmpty();
+  }
+
+  /** 单个账号的发送频率统计。 */
+  private static final class SendStat {
+
+    private Instant lastSentAt;
+
+    private Instant windowStart;
+
+    private int sentInWindow = 0;
   }
 
   /** 单次验证码记录。 */

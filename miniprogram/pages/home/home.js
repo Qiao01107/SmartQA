@@ -876,7 +876,20 @@ Page({
                             header: { 'content-type': 'application/json' },
                             success: function (urlRes) {
                                 if (urlRes.statusCode !== 200 || !urlRes.data) {
-                                    wx.showToast({ title: '获取语音鉴权失败1', icon: 'none', duration: 3000 });
+                                    // 未配置讯飞密钥时 /url 返回 503：必须明确告知「功能不可用」，
+                                    // 而不是丢一句「鉴权失败」让用户以为再点一次就能用。
+                                    var unconfigured = urlRes.statusCode === 503;
+                                    wx.showToast({
+                                        title: unconfigured
+                                            ? '语音功能未配置，请使用文字提问'
+                                            : '语音服务暂不可用，请使用文字提问',
+                                        icon: 'none',
+                                        duration: 3000
+                                    });
+                                    if (unconfigured) {
+                                        // 退回键盘输入，避免停留在点了没反应的语音页。
+                                        that.setData({ nowInput: 1 });
+                                    }
                                     return;
                                 }
                                 wxst = wx.connectSocket({
@@ -890,7 +903,11 @@ Page({
                                 });
                             },
                             fail: function () {
-                                wx.showToast({ title: '获取语音鉴权失败2', icon: 'none', duration: 3000 });
+                                wx.showToast({
+                                    title: '语音服务连接失败，请检查网络后重试',
+                                    icon: 'none',
+                                    duration: 3000
+                                });
                             }
                         });
                     },

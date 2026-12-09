@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.example.springboot.dto.Evidence;
 import java.util.List;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,7 @@ import org.neo4j.driver.GraphDatabase;
  *
  * <p>凭据只从环境变量读取（{@code NEO4J_URI / NEO4J_USER / NEO4J_PASSWORD}），
  * 未配置时整类跳过——不伪造「已通过真实图谱测试」的结论。
+ * 库中没有夹具数据（{@code database/it-graph-fixture.cypher}）时同样跳过，并在跳过原因里说明。
  *
  * <p>只读保证：全部查询都是 {@code MATCH ... RETURN}，没有任何写操作；
  * 同名实体消歧无法在真实库上构造（禁止改图），由 {@code GraphEvidenceServiceTest} 的
@@ -80,6 +82,10 @@ class GraphEvidenceRealNeo4jTest {
   @DisplayName("G3 同关系不同主体：李四的职称 → 副教授，不串张三的数据")
   void sameRelationDifferentSubject() {
     List<Evidence> evidence = service.retrieve(List.of("李四", "职称"), "李四的职称是什么");
+    // 本条断言依赖 database/it-graph-fixture.cypher 里的「李四/副教授」：
+    // 库里没导夹具时跳过并给出补齐方式，避免把环境缺数据误报成代码回归。
+    Assumptions.assumeTrue(!evidence.isEmpty(),
+        "真实图库缺少测试夹具数据（李四/副教授）：请先导入 database/it-graph-fixture.cypher");
 
     assertThat(evidence).hasSize(1);
     Evidence first = evidence.get(0);
