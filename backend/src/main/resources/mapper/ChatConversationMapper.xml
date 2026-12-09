@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+    "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  M2 多轮对话：会话表映射骨架（zrx 分支占位）。
+
+  MyBatis 启动时会解析 mapper/*.xml，空文件会抛 SAXParseException「文件提前结束」，
+  导致整个应用上下文无法启动；这里保留合法的空 mapper，具体语句在实现 M2 时补充。
+-->
+<mapper namespace="com.example.springboot.dao.ChatConversationMapper">
+</mapper>
