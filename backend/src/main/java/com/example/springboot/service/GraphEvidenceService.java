@@ -4,6 +4,9 @@ import static org.neo4j.driver.Values.parameters;
 
 import com.example.springboot.dto.Evidence;
 import com.example.springboot.dto.GraphTriple;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -73,6 +76,31 @@ public class GraphEvidenceService {
 
   /** 单个实体名最多保留多少个同名候选（用于消歧统计）。 */
   private static final int MAX_NAME_CANDIDATES = 5;
+
+  /**
+   * 关系句式模板（按关系类型覆盖默认句式）。
+   *
+   * <p>默认句式 {@code 主语+的+关系+是+宾语} 只适合<b>名词性关系</b>（职称、所属），
+   * 动词性关系套用会得到「计算机学院的开设是软件工程」这种不通顺的表述，
+   * 因此对真实存在的动词性关系单独给出句式。
+   *
+   * <p><b>硬约束</b>：每条都必须对应图谱里<b>真实存在</b>的关系类型。
+   * 不预置库里没有的关系——那等于凭空虚构图谱结构。新增关系类型时，
+   * 若其语义是动词，在这里补一行即可；未登记的类型自动回落默认句式。
+   *
+   * <p>占位符一律用显式索引（{@code %1$s} 主语 / {@code %2$s} 关系 / {@code %3$s} 宾语），
+   * 不能用裸 {@code %s}：动词句式只需要主语和宾语，裸占位符会按顺序吃掉「关系」，
+   * 生成「计算机学院开设开设」这种错句。
+   */
+  private static final Map<String, String> RELATION_SENTENCE_TEMPLATES = Map.of(
+      // 真实关系：计算机学院-[开设]->软件工程
+      "开设", "%1$s开设%3$s");
+
+  /** 默认句式：名词性关系（张三的职称是教授 / 张三的所属是计算机学院）。 */
+  private static final String DEFAULT_SENTENCE_TEMPLATE = "%1$s的%2$s是%3$s";
+
+  /** 响应内证据标识前缀，与统一检索链路保持一致。 */
+  private static final String EVIDENCE_ID_PREFIX = "EV-";
 
   /**
    * 实体候选查询：一次取回全部候选短语对应的节点，避免「一个短语一次往返」。
@@ -153,16 +181,12 @@ public class GraphEvidenceService {
     Set<String> seen = new LinkedHashSet<>();
     try (Session session = driver.session()) {
       List<EntityNode> entities = resolveEntities(session, entityPhrases);
-      for (EntityNode entity : entities) {
-        if (evidence.size() >= MAX_RELATIONS) {
-          break;
-        }
-        int remaining = MAX_RELATIONS - evidence.size();
-        for (Evidence item : queryRelations(session, entity, relationWords, incoming, remaining)) {
-          if (seen.add(item.getSourceId())) {
-            evidence.add(item);
-          }
-        }
+      collect(session, entities, relationWords, incoming, evidence, seen);
+      if (evidence.isEmpty()) {
+        // 方向判断只认「谁 / 哪位」这类词，像「软件工程是哪个学院开设的」会漏判。
+        // 首轮为空时按相反方向再查一次兜底：证据仍是库中真实三元组，
+        // 只是方向可能不是提问者本意，不构成编造；两轮都空才返回空。
+        collect(session, entities, relationWords, !incoming, evidence, seen);
       }
     }
     return evidence;
@@ -197,6 +221,22 @@ public class GraphEvidenceService {
         }
       }
       return names;
+    }
+  }
+
+  /** 按指定方向查询各实体的一跳关系，结果去重后累加到 evidence。 */
+  private void collect(Session session, List<EntityNode> entities, List<String> relationWords,
+      boolean incoming, List<Evidence> evidence, Set<String> seen) {
+    for (EntityNode entity : entities) {
+      if (evidence.size() >= MAX_RELATIONS) {
+        return;
+      }
+      int remaining = MAX_RELATIONS - evidence.size();
+      for (Evidence item : queryRelations(session, entity, relationWords, incoming, remaining)) {
+        if (seen.add(item.getSourceId())) {
+          evidence.add(item);
+        }
+      }
     }
   }
 
@@ -271,19 +311,33 @@ public class GraphEvidenceService {
       item.setSourceType(SOURCE_TYPE);
       item.setSourceId(buildSourceId(subjectBid, relationId, objectBid));
       // 内容只用真实三元组原文组织，不添加任何推断。
-      item.setContent(subject + "的" + relation + "是" + object);
+      item.setContent(buildContent(subject, relation, object));
       // 图谱没有「召回分数」这一概念；宁可留空，也不把相似度包装成正确率。
       item.setScore(null);
       item.setRetrievalMethod(RETRIEVAL_METHOD);
       item.setSourceVersion(null);
       item.setSourceSnapshot("(" + subject + ")-[" + relation + "]->(" + object + ")");
       item.setTriple(triple);
+      item.setEvidenceId(buildEvidenceId(item));
       list.add(item);
       if (list.size() >= cap) {
         break;
       }
     }
     return list;
+  }
+
+  /**
+   * 用真实三元组组织证据文案。
+   *
+   * <p>只做句式选择，不添加任何推断：主语、关系、宾语都是库里的原值。
+   * 模板用显式索引占位符，因此三个参数始终按「主语、关系、宾语」顺序传入，
+   * 句式用不到「关系」时也不会错位。
+   */
+  private String buildContent(String subject, String relation, String object) {
+    String template = RELATION_SENTENCE_TEMPLATES.getOrDefault(relation,
+        DEFAULT_SENTENCE_TEMPLATE);
+    return String.format(template, subject, relation, object);
   }
 
   /**
@@ -313,6 +367,40 @@ public class GraphEvidenceService {
         + (relationId != null ? "rel:" + relationId : "rel:unknown")
         + '|'
         + (objectBid != null ? "bid:" + objectBid : "node:unknown");
+  }
+
+  /**
+   * 生成响应内证据标识。
+   *
+   * <p>派生规则与统一检索链路（{@code RetrievalService}）完全一致，种子同为
+   * {@code 来源类型|来源标识|证据原文}，取 SHA-256 前 8 字节的十六进制。
+   * 之所以在这里就要算出来：主链路的补值逻辑是「为空才补」，一旦本类产出的证据
+   * 不带 ID，两条路径对同一枚三元组就会给出不同标识，前端按 evidenceId 跟踪证据时
+   * 会出现对不上的情况（调试接口尤其明显）。
+   *
+   * <p>{@code evidenceId} 只是<b>单次响应内</b>的稳定标识，用于前端去重与定位，
+   * 不是业务主键，也不承担跨轮次的稳定性承诺。
+   */
+  private String buildEvidenceId(Evidence evidence) {
+    String seed = evidence.getSourceType() + "|" + evidence.getSourceId() + "|"
+        + evidence.getContent();
+    return EVIDENCE_ID_PREFIX + shortHash(seed);
+  }
+
+  private static String shortHash(String text) {
+    String safe = text == null ? "" : text;
+    try {
+      MessageDigest digest = MessageDigest.getInstance("SHA-256");
+      byte[] bytes = digest.digest(safe.getBytes(StandardCharsets.UTF_8));
+      StringBuilder builder = new StringBuilder(16);
+      for (int i = 0; i < 8; i++) {
+        builder.append(String.format("%02x", bytes[i]));
+      }
+      return builder.toString();
+    } catch (NoSuchAlgorithmException e) {
+      // JDK 必然支持 SHA-256；退化为内容哈希仅用于保证 ID 可用。
+      return Integer.toUnsignedString(safe.hashCode(), 16);
+    }
   }
 
   private List<String> distinct(List<String> terms) {

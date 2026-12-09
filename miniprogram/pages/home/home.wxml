@@ -77,10 +77,23 @@
 
           <view class="qa-status" wx:if="{{item.statusText}}">{{item.statusText}}</view>
 
+          <!-- 失败气泡：本轮没拿到回答时，原因与「重发」都跟在气泡里，
+               保证入口始终在用户视线的最后一条消息处，而不是被滚到屏幕外的顶部提示条 -->
+          <view class="qa-fail" wx:if="{{item.failed}}">
+            <text class="qa-fail-text">{{item.failText}}</text>
+            <text class="qa-fail-retry" bindtap="retryMessage"
+                  data-question="{{item.question}}" data-voice="{{item.isVoice}}">重发</text>
+          </view>
+
           <!-- 知识来源：默认折叠，点击展开真实 Evidence -->
           <view class="qa-evidence-toggle" wx:if="{{item.evidence.length}}"
                 bindtap="toggleEvidence" data-index="{{index}}">
             {{item.showEvidence ? '收起来源' : '查看来源（' + item.evidence.length + '）'}}
+          </view>
+          <!-- 空态：后端明确给出结论但没有返回任何证据时，显式说明「没有依据」，
+               避免用户把「没有来源」误读成「答案有依据但没展示」 -->
+          <view class="qa-evidence-empty" wx:if="{{!item.pending && !item.failed && item.content && !item.evidence.length}}">
+            未检索到图谱依据
           </view>
           <view class="qa-evidence" wx:if="{{item.showEvidence}}">
             <view class="qa-evidence-item" wx:for="{{item.evidence}}" wx:for-item="ev" wx:key="evidenceId">

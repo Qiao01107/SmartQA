@@ -102,7 +102,8 @@ class QaHttpIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("SUCCESS"))
         .andExpect(jsonPath("$.answerMode").value("DIRECT"))
-        .andExpect(jsonPath("$.answer").value("计算机学院的开设是软件工程"));
+        // 动词性关系按句式模板渲染（M3）：计算机学院-[开设]->软件工程。
+        .andExpect(jsonPath("$.answer").value("计算机学院开设软件工程"));
   }
 
   @Test
@@ -115,7 +116,7 @@ class QaHttpIntegrationTest {
         .andExpect(jsonPath("$.status").value("SUCCESS"))
         // 直答来自图谱三元组，不再是模板绑定的「软件工程是一门…学科」。
         .andExpect(jsonPath("$.answerMode").value("DIRECT"))
-        .andExpect(jsonPath("$.answer").value("计算机学院的开设是软件工程"))
+        .andExpect(jsonPath("$.answer").value("计算机学院开设软件工程"))
         // 模板命中不会被丢掉，仍然作为证据返回，可解释性不受影响。
         .andExpect(jsonPath("$.evidence[*].sourceType",
             org.hamcrest.Matchers.hasItems("TEMPLATE", "GRAPH")));

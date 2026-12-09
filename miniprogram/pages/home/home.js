@@ -394,7 +394,7 @@ Page({
     },
 
     /** 提交后先本地占位，避免用户盯着静止页面等答案。 */
-    appendPending: function (question) {
+    appendPending: function (question, isVoice) {
         var messages = this.data.messages.slice();
         var stamp = Date.now();
         messages.push({
@@ -407,6 +407,7 @@ Page({
             showEvidence: false,
             collected: 0,
             question: question,
+            isVoice: !!isVoice,
             answer: ''
         });
         messages.push({
@@ -419,6 +420,7 @@ Page({
             showEvidence: false,
             collected: 0,
             question: question,
+            isVoice: !!isVoice,
             answer: ''
         });
         this.setData({ messages: messages });
@@ -446,6 +448,49 @@ Page({
         this.scrollToBottom(messages.length);
     },
 
+    /**
+     * 把本地占位气泡收尾成「失败气泡」。
+     *
+     * 为什么不只靠顶部提示条：提示条在会话栏下面，长对话里已被滚到屏幕外，
+     * 用户看不到「重发」；而且失败时后端往往也拿不到历史，占位气泡会永久停在
+     * 「正在检索知识库…」。所以这里就地改写气泡，重发入口始终跟在失败消息后面。
+     *
+     * 不再回填输入框：失败气泡自带「重发」，回填会让同一句话出现两个入口，
+     * 用户容易点重发后再按一次发送，反而制造重复提问。
+     */
+    failPending: function (question, reason) {
+        var messages = this.data.messages.map(function (item) {
+            if (!item.pending || item.question !== question) {
+                return item;
+            }
+            if (item.isUser) {
+                // 用户自己的问题保留为正常气泡，只是不再是「发送中」。
+                return Object.assign({}, item, { pending: false });
+            }
+            return Object.assign({}, item, {
+                pending: false,
+                failed: true,
+                failText: reason,
+                content: '本轮没有拿到回答'
+            });
+        });
+        this.setData({
+            messages: messages,
+            sending: false,
+            notice: '',
+            noticeType: ''
+        });
+        this.scrollToBottom(messages.length);
+    },
+
+    /** 登录失效时直接丢弃占位气泡：request 层会跳回登录页，留个失败气泡没有意义。 */
+    dropPending: function (question) {
+        var messages = this.data.messages.filter(function (item) {
+            return !(item.pending && item.question === question);
+        });
+        this.setData({ messages: messages });
+    },
+
     toggleEvidence: function (e) {
         var index = Number(e.currentTarget.dataset.index);
         var message = this.data.messages[index];
@@ -461,7 +506,18 @@ Page({
         if (!length) {
             return;
         }
-        this.setData({ toView: 'msg-' + (length - 1) });
+        var that = this;
+        var target = 'msg-' + (length - 1);
+        if (this.data.toView === target) {
+            // 同一个 id 再次赋值不会触发滚动；而失败气泡会把最后一条撑高，
+            // 这里先清空再设，保证内容变高后仍然贴底。
+            this.setData({ toView: '' });
+            wx.nextTick(function () {
+                that.setData({ toView: target });
+            });
+            return;
+        }
+        this.setData({ toView: target });
     },
 
     /* ==================== 统一提问 ==================== */
@@ -498,28 +554,21 @@ Page({
             return;
         }
 
-        this.setData({ sending: true, notice: '', noticeType: '', inputVal: '' });
-        this.appendPending(question);
+        this.setData({
+            sending: true,
+            notice: '',
+            noticeType: '',
+            inputVal: ''
+        });
+        this.appendPending(question, isVoice);
 
         this.ensureSession(function (session) {
             if (!session) {
-                that.setData({
-                    sending: false,
-                    notice: '会话创建失败，本轮问题未提交',
-                    noticeType: 'error',
-                    inputVal: isVoice ? '' : question
-                });
-                that.loadMessages(that.data.session ? that.data.session.sessionId : '');
+                that.failPending(question, '会话创建失败，本轮问题未提交');
                 return;
             }
             if (session.status === 'CLOSED') {
-                that.setData({
-                    sending: false,
-                    notice: '该会话已关闭，请新建会话后再提问',
-                    noticeType: 'error',
-                    inputVal: isVoice ? '' : question
-                });
-                that.loadMessages(session.sessionId);
+                that.failPending(question, '该会话已关闭，请新建会话后再提问');
                 return;
             }
 
@@ -530,29 +579,19 @@ Page({
                 isVoice: !!isVoice
             }, function (err, result) {
                 if (err) {
-                    that.setData({
-                        sending: false,
-                        notice: qa.isAuthExpired(err) ? '' : '网络异常，本轮问题未提交成功，可重新发送',
-                        noticeType: qa.isAuthExpired(err) ? '' : 'error',
-                        inputVal: isVoice ? '' : question
-                    });
-                    that.loadMessages(session.sessionId);
+                    if (qa.isAuthExpired(err)) {
+                        that.dropPending(question);
+                        that.setData({ sending: false });
+                        return;
+                    }
+                    that.failPending(question, '网络异常，本轮问题未提交成功');
                     return;
                 }
                 if (!result.ok) {
                     var body = result.body || {};
-                    that.setData({
-                        sending: false,
-                        notice: body.message || '本轮问答未完成',
-                        noticeType: 'error',
-                        inputVal: isVoice ? '' : question
-                    });
-                    // 服务端已给出结构化响应（如 400/503）：能渲染就渲染，避免再拉一次历史。
-                    if (body.status) {
-                        that.renderAnswer(question, body);
-                    } else {
-                        that.loadMessages(session.sessionId);
-                    }
+                    // 失败就地收尾成气泡：气泡自带「重发」，所以不再回填输入框（避免两个入口），
+                    // 也不必为了拿历史再拉一次整页消息；服务端给的结构化提示直接作为失败原因展示。
+                    that.failPending(question, body.message || '本轮问答未完成');
                     return;
                 }
 
@@ -570,6 +609,31 @@ Page({
                 }
             });
         });
+    },
+
+    /**
+     * 失败气泡里的「重发」。
+     *
+     * 先移除这条失败气泡再走 submit：后端没有这条记录，留着会和重试后的新气泡重复；
+     * 若再次失败，新气泡仍会自带「重发」，不会越堆越多。
+     */
+    retryMessage: function (e) {
+        var question = e.currentTarget.dataset.question;
+        // dataset 里的布尔值可能被序列化成字符串，直接 !! 会把 "false" 当成 true
+        var rawVoice = e.currentTarget.dataset.voice;
+        var isVoice = rawVoice === true || rawVoice === 'true';
+        if (!question) {
+            return;
+        }
+        if (this.data.sending) {
+            wx.showToast({ title: '正在回答，请稍候', icon: 'none' });
+            return;
+        }
+        var messages = this.data.messages.filter(function (item) {
+            return !(item.failed && item.question === question);
+        });
+        this.setData({ messages: messages, notice: '', noticeType: '' });
+        this.submit(question, isVoice);
     },
 
     /** 没有会话时自动创建一个，并把 sessionId 记到当前页状态里。 */

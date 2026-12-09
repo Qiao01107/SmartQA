@@ -61,6 +61,60 @@ export function buildGraph(entities, relations) {
     };
 }
 
+/**
+ * 把统一问答返回的 evidence[] 转成 vis-network 的 nodes/edges。
+ *
+ * 只用 triple 里的真实字段，不做任何补造：
+ * - 节点 id 优先用 bid（图谱内业务标识），缺失时退回节点名，避免不同实体撞同一个 id；
+ * - 一条 evidence 对应一条边，label 直接用关系类型原文，不额外翻译。
+ */
+export function evidenceToGraph(evidences) {
+    const nodeMap = new Map();
+    const edges = [];
+
+    const nodeId = (bid, name) => {
+        if (bid !== null && bid !== undefined && !Number.isNaN(Number(bid))) {
+            return `bid-${bid}`;
+        }
+        return `name-${name}`;
+    };
+
+    const addNode = (id, name) => {
+        if (!id || nodeMap.has(id)) {
+            return;
+        }
+        nodeMap.set(id, {
+            id,
+            label: name || id,
+            title: name || id,
+            group: 'Evidence'
+        });
+    };
+
+    (evidences || []).forEach((evidence, index) => {
+        const triple = evidence && evidence.triple;
+        if (!triple || !triple.subject || !triple.object) {
+            return;
+        }
+        const from = nodeId(triple.subjectBid, triple.subject);
+        const to = nodeId(triple.objectBid, triple.object);
+        addNode(from, triple.subject);
+        addNode(to, triple.object);
+        edges.push({
+            id: `evidence-${index}-${from}-${to}`,
+            from,
+            to,
+            label: triple.relation || '',
+            title: triple.relation || ''
+        });
+    });
+
+    return {
+        nodes: Array.from(nodeMap.values()),
+        edges
+    };
+}
+
 function uniqueNodes(graph, ids, fallbackNodes) {
     const selected = new Set(ids);
     const nodes = graph.nodes.filter(node => selected.has(node.id));

@@ -104,7 +104,9 @@ public class SecurityConfig {
   /** 两种身份都可用的公共只读接口。 */
   private static final String[] SHARED_AUTHENTICATED_ENDPOINTS = {
       "/hotSearch",
-      "/url"
+      "/url",
+      "/kg_recognize",
+      "/kg_evidence"
   };
 
   @Bean

@@ -1,4 +1,13 @@
 /**app.wxss**/
+/*
+ * 让 page 等于 webview 的可视高度（不含原生 tabBar）。
+ * 首页用 height:100% 做满屏布局时依赖这一行；不用 100vh，因为 vh 会把 tabBar 也计入，
+ * 导致页面比可视区高出一个 tabBar（顶部被滚走、底部被 tabBar 遮住）。
+ */
+page {
+  height: 100%;
+}
+
 .container {
   height: 100%;
   display: flex;

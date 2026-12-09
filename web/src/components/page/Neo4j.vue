@@ -48,11 +48,63 @@
             :error="graphError"
             empty-text="暂无可展示的图谱数据；请先在实体表/关系表中维护数据"
         />
+
+        <el-card class="evidence-card" shadow="never">
+            <template #header>
+                <div class="evidence-header">
+                    <span>问答证据检索（M3 知识图谱可解释问答）</span>
+                    <span class="evidence-hint">输入自然语言问题，查看命中的实体与真实图谱三元组</span>
+                </div>
+            </template>
+
+            <div class="handle-box">
+                <el-input
+                    v-model="kgQuestion"
+                    placeholder="例如：张三的职称是什么？"
+                    class="handle-input mr10"
+                    style="width: 420px"
+                    clearable
+                    @keyup.enter="searchEvidence"
+                />
+                <el-button type="primary" icon="el-icon-search" :loading="kgLoading" @click="searchEvidence">
+                    检索证据
+                </el-button>
+            </div>
+
+            <div v-if="kgError" class="evidence-error">{{ kgError }}</div>
+            <div v-else-if="!kgSearched" class="evidence-empty">
+                尚未检索。输入问题后点击「检索证据」，结果来自知识图谱的真实关系。
+            </div>
+            <div v-else-if="!kgEvidences.length" class="evidence-empty">
+                暂无图谱依据：未在知识图谱中检索到与该问题匹配的实体关系。系统不会补造证据。
+            </div>
+            <template v-else>
+                <div class="evidence-summary">命中 {{ kgEvidences.length }} 条图谱证据</div>
+                <el-table :data="kgEvidences" size="small" border class="evidence-table">
+                    <el-table-column type="index" label="#" width="55"></el-table-column>
+                    <el-table-column prop="content" label="证据内容" min-width="220"></el-table-column>
+                    <el-table-column label="三元组" min-width="240">
+                        <template #default="{ row }">
+                            <span v-if="row.triple">
+                                {{ row.triple.subject }} → {{ row.triple.relation }} → {{ row.triple.object }}
+                            </span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="sourceId" label="来源标识（真实 bid / 关系）" min-width="280"></el-table-column>
+                </el-table>
+                <graph-view
+                    :nodes="kgNodes"
+                    :edges="kgEdges"
+                    height="320px"
+                    empty-text="暂无三元组可展示"
+                />
+            </template>
+        </el-card>
     </div>
 </template>
 <script>
 import { defineAsyncComponent } from 'vue';
-import { loadGraph, filterGraph } from '../../utils/graphData';
+import { loadGraph, filterGraph, evidenceToGraph } from '../../utils/graphData';
 // 图谱组件依赖 vis-network（约 600KB），改为异步加载，进入本页时才下载。
 const GraphView = defineAsyncComponent(() => import('../common/GraphView.vue'));
 
@@ -72,7 +124,15 @@ export default {
             graphEdges: [],
             graphLoading: false,
             graphError: '',
-            fullGraph: { nodes: [], edges: [] }
+            fullGraph: { nodes: [], edges: [] },
+            // M3 问答证据检索：与上方图谱浏览相互独立，互不影响。
+            kgQuestion: '',
+            kgLoading: false,
+            kgError: '',
+            kgSearched: false,
+            kgEvidences: [],
+            kgNodes: [],
+            kgEdges: []
         };
     },
     methods: {
@@ -128,6 +188,43 @@ export default {
         },
         handleLabel() {
             this.applyFilter();
+        },
+        /**
+         * 检索问答证据（M3）。
+         *
+         * 走 /kg_evidence：它复用统一问答链路的图谱证据检索，返回结构与 /qa/ask 的
+         * evidence[] 完全一致，这里只负责展示，不重新组装证据。
+         */
+        searchEvidence() {
+            const question = (this.kgQuestion || '').trim();
+            if (!question) {
+                this.kgError = '请先输入问题';
+                return;
+            }
+            this.kgLoading = true;
+            this.kgError = '';
+            this.$axios
+                .post('/api/kg_evidence', { question })
+                .then(res => {
+                    const evidences = (res.data && res.data.evidences) || [];
+                    const graph = evidenceToGraph(evidences);
+                    this.kgEvidences = evidences;
+                    this.kgNodes = graph.nodes;
+                    this.kgEdges = graph.edges;
+                    this.kgSearched = true;
+                })
+                .catch(err => {
+                    // 图谱不可用必须说清是「查询失败」，不能显示成「没有依据」。
+                    const message = err && err.response && err.response.data && err.response.data.message;
+                    this.kgEvidences = [];
+                    this.kgNodes = [];
+                    this.kgEdges = [];
+                    this.kgSearched = false;
+                    this.kgError = '证据检索失败：' + (message || '请确认后端与 Neo4j 已启动');
+                })
+                .then(() => {
+                    this.kgLoading = false;
+                });
         }
     },
     mounted() {
@@ -151,6 +248,47 @@ export default {
     margin: 12px 0;
     color: #909399;
     font-size: 13px;
+}
+.evidence-card {
+    margin-top: 20px;
+}
+.evidence-header {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+.evidence-hint {
+    color: #909399;
+    font-size: 13px;
+    font-weight: normal;
+}
+.evidence-summary {
+    margin: 12px 0 8px;
+    color: #606266;
+    font-size: 13px;
+}
+.evidence-empty {
+    margin: 12px 0;
+    padding: 16px;
+    color: #909399;
+    font-size: 13px;
+    text-align: center;
+    background: #fafafa;
+    border: 1px dashed #dcdfe6;
+    border-radius: 4px;
+}
+.evidence-error {
+    margin: 12px 0;
+    padding: 12px 16px;
+    color: #f56c6c;
+    font-size: 13px;
+    background: #fef0f0;
+    border: 1px solid #fde2e2;
+    border-radius: 4px;
+}
+.evidence-table {
+    margin-bottom: 12px;
 }
 .red {
     color: #ff0000;

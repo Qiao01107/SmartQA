@@ -7,13 +7,14 @@
 // 清理旧的开发测试数据（仅删除本示例涉及的节点，避免误删业务数据）
 MATCH (n) WHERE n.name IN ['张三', '李四', '教授', '副教授', '计算机学院', '软件工程'] DETACH DELETE n;
 
-// 实体节点（label 与 name 用于图谱问答匹配）
-CREATE (:Person {name: '张三'});
-CREATE (:Person {name: '李四'});
-CREATE (:Title {name: '教授'});
-CREATE (:Title {name: '副教授'});
-CREATE (:Department {name: '计算机学院'});
-CREATE (:Major {name: '软件工程'});
+// 实体节点（label 与 name 用于图谱问答匹配；bid 为业务标识，
+// 统一问答链路的图谱证据按 bid 生成 sourceId，缺 bid 的节点会被跳过）
+CREATE (:Person {name: '张三', bid: 1});
+CREATE (:Person {name: '李四', bid: 4});
+CREATE (:Title {name: '教授', bid: 2});
+CREATE (:Title {name: '副教授', bid: 5});
+CREATE (:Department {name: '计算机学院', bid: 3});
+CREATE (:Major {name: '软件工程', bid: 6});
 
 // 关系（用于 /apart 问答链路：张三的职称是教授）
 MATCH (a:Person {name: '张三'}), (b:Title {name: '教授'})

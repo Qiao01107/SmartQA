@@ -48,7 +48,12 @@ Page({
                         label: qa.sessionTitle(item),
                         statusLabel: item.status === 'CLOSED' ? '已关闭' : '进行中',
                         turnCount: item.turnCount || 0,
-                        activeLabel: item.lastActiveAt || item.createdAt || ''
+                        activeLabel: item.lastActiveAt || item.createdAt || '',
+                        // 展开态与消息缓存放在列表项里，收起再展开不必重复请求。
+                        expanded: false,
+                        detailLoading: false,
+                        detailError: '',
+                        messages: []
                     };
                 }),
                 sessionLoading: false,
@@ -66,6 +71,67 @@ Page({
         app.globalData.pendingSessionId = sessionId;
         wx.switchTab({
             url: '/pages/home/home'
+        });
+    },
+
+    /**
+     * 就地展开某条会话的问答与证据。
+     *
+     * 整行仍是「回到对话页继续追问」，右侧文字只负责展开/收起，所以用 catchtap
+     * 阻止冒泡，避免点展开时被 tapSession 带到对话页。
+     */
+    toggleSessionDetail: function (e) {
+        var index = Number(e.currentTarget.dataset.index);
+        if (isNaN(index) || !this.data.sessions[index]) {
+            return;
+        }
+        var session = this.data.sessions[index];
+        if (session.expanded) {
+            this.setData({ ['sessions[' + index + '].expanded']: false });
+            return;
+        }
+        // 已经加载过就直接展开；首次展开才请求，避免每次点开都打一次接口。
+        if (session.messages.length) {
+            this.setData({ ['sessions[' + index + '].expanded']: true });
+            return;
+        }
+        this.loadSessionDetail(index, session.sessionId);
+    },
+
+    loadSessionDetail: function (index, sessionId) {
+        var that = this;
+        this.setData({
+            ['sessions[' + index + '].expanded']: true,
+            ['sessions[' + index + '].detailLoading']: true,
+            ['sessions[' + index + '].detailError']: ''
+        });
+        qa.fetchMessages(sessionId, qa.DEFAULT_MESSAGE_LIMIT, function (err, list) {
+            if (err) {
+                that.setData({
+                    ['sessions[' + index + '].detailLoading']: false,
+                    ['sessions[' + index + '].detailError']: qa.isAuthExpired(err) ? '' : '对话记录加载失败'
+                });
+                return;
+            }
+            // 复用对话页同一套视图模型：角色、改写标记、evidence 都在里面，
+            // 历史页不再自己拼一遍证据结构，两边展示口径保持一致。
+            that.setData({
+                ['sessions[' + index + '].detailLoading']: false,
+                ['sessions[' + index + '].messages']: qa.decorateMessages(list, [])
+            });
+        });
+    },
+
+    toggleDetailEvidence: function (e) {
+        var si = Number(e.currentTarget.dataset.si);
+        var mi = Number(e.currentTarget.dataset.mi);
+        var session = this.data.sessions[si];
+        if (!session || !session.messages[mi]) {
+            return;
+        }
+        this.setData({
+            ['sessions[' + si + '].messages[' + mi + '].showEvidence']:
+                !session.messages[mi].showEvidence
         });
     },
 

@@ -7,6 +7,8 @@
 target/
 dist/
 build/
+# WorkBuddy 文档流水线中间产物（md/html/校验输出，可随时重新生成）
+output/
 *.class
 *.war
 *.ear
@@ -69,3 +71,5 @@ import-data/
 
 # ---------- 数据库备份（含业务数据，禁止入库）----------
 database/backup/
+# 本地迁移前的 mysqldump 快照（含真实账号数据，禁止入库）
+.local-backup/

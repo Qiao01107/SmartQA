@@ -41,31 +41,59 @@ function collectKey(question, answer) {
     return (question || '') + '\u0001' + (answer || '');
 }
 
+/** 需求文档五态的界面文案（NORMAL 还需按 modelMode 再区分，单独处理）。 */
+var RESULT_TEXT = {
+    DIRECT: '知识库直接回答',
+    FALLBACK: '已降级：模型生成不可用，以下为知识库原文',
+    INSUFFICIENT: '证据不足，已拒答',
+    ERROR: '处理失败'
+};
+
+/**
+ * 证据不足的界面文案。
+ *
+ * 知识库只覆盖通用知识；问到具体人员时后端会以 IDENTITY_UNCONFIRMED 拒答，
+ * 这与「库里确实没有依据」是两回事，文案要分开，否则用户会以为再问一次就能查到。
+ */
+function insufficientText(item) {
+    if (item && item.errorCode === 'IDENTITY_UNCONFIRMED') {
+        return '无法确认具体人员身份，已拒答';
+    }
+    return RESULT_TEXT.INSUFFICIENT;
+}
+
 /**
  * 把后端消息翻译成一句用户能看懂的状态说明。
  * 不直接把 SUCCESS / INSUFFICIENT 之类的枚举抛到界面上。
+ *
+ * 以 resultType 为准：它是需求文档定义的五态权威字段（NORMAL / DIRECT /
+ * FALLBACK / INSUFFICIENT / ERROR）。status 只有三值、answerMode 是回答产生方式，
+ * 用它们拼五态属于二次推断，后端一旦调整组合就会显示错。
  */
 function statusText(item) {
     if (!item || item.role !== 'ASSISTANT') {
         return '';
     }
-    if (item.status === 'SUCCESS') {
-        if (item.degraded) {
-            return '已降级：模型生成不可用，以下为知识库原文';
-        }
-        if (item.answerMode === 'DIRECT') {
-            return '知识库直接回答';
-        }
-        if (item.answerMode === 'GENERATED') {
+    switch (item.resultType) {
+        case 'NORMAL':
+            // 模拟模型必须标出来，否则会被当成真实大模型产出。
             return item.modelMode === 'MOCK' ? '基于证据生成（模拟模型）' : '基于证据生成';
-        }
-        return '已回答';
+        case 'DIRECT':
+            return RESULT_TEXT.DIRECT;
+        case 'FALLBACK':
+            return RESULT_TEXT.FALLBACK;
+        case 'INSUFFICIENT':
+            return insufficientText(item);
+        case 'ERROR':
+            return errorText(item);
+        default:
+            // resultType 缺失（旧数据、旧接口）时退回原判定，避免历史记录全显示「处理失败」。
+            return legacyStatusText(item);
     }
-    if (item.status === 'INSUFFICIENT') {
-        return item.errorCode === 'IDENTITY_UNCONFIRMED'
-            ? '无法确认具体人员身份，已拒答'
-            : '证据不足，已拒答';
-    }
+}
+
+/** ERROR 是笼统状态，按稳定错误码补出可诊断的原因。 */
+function errorText(item) {
     if (item.errorCode === 'LLM_DISABLED') {
         return '已检索到证据，但模型生成未启用';
     }
@@ -75,18 +103,58 @@ function statusText(item) {
     if (item.errorCode === 'LLM_OUTPUT_REJECTED') {
         return '生成结果未通过真实性校验，已拒绝';
     }
-    return item.message || '处理失败';
+    return item.message || RESULT_TEXT.ERROR;
+}
+
+/** 兼容路径：resultType 缺失时按 status / answerMode / degraded 推断（旧逻辑，保持原样）。 */
+function legacyStatusText(item) {
+    if (item.status === 'SUCCESS') {
+        if (item.degraded) {
+            return RESULT_TEXT.FALLBACK;
+        }
+        if (item.answerMode === 'DIRECT') {
+            return RESULT_TEXT.DIRECT;
+        }
+        if (item.answerMode === 'GENERATED') {
+            return item.modelMode === 'MOCK' ? '基于证据生成（模拟模型）' : '基于证据生成';
+        }
+        return '已回答';
+    }
+    if (item.status === 'INSUFFICIENT') {
+        return insufficientText(item);
+    }
+    return errorText(item);
 }
 
 /**
- * 把一轮问答的响应翻译成提示条内容。
- * 降级 / 证据不足 / 失败都必须让用户看见，而不是静默返回一句空回答。
+ * 把一轮问答的响应翻译成顶部提示条内容。
+ *
+ * <p>与 statusText 同源判定（都以 resultType 为准），并且**只补气泡里没有的信息**：
+ * 气泡负责「这一轮是什么结果」，提示条负责「为什么 / 要不要重试」。两者各说一遍同一句话
+ * 会让同一条消息上出现两处同义提示，也会在 status 与 resultType 组合变化时互相矛盾。
+ *
+ * <p>因此这里不再硬编码降级文案——FALLBACK 的结论已由气泡表达（「已降级：…知识库原文」）。
+ * 后端的 FALLBACK message 固定为「模型生成不可用（原因），已回退为知识库原文，未做任何推断」，
+ * 与气泡同义，同样不再重复；其中的具体原因属于诊断信息，留在 degradedSources 字段里排查用。
  */
 function describeResult(body) {
     body = body || {};
+    if (body.resultType) {
+        var type = body.resultType;
+        var reason = body.message || '';
+        if (type === 'ERROR' && reason) {
+            return { notice: reason, noticeType: 'error' };
+        }
+        if (type === 'INSUFFICIENT' && reason) {
+            return { notice: reason, noticeType: 'warn' };
+        }
+        // NORMAL / DIRECT / FALLBACK：气泡已完整表达结果，不再叠加提示条。
+        return { notice: '', noticeType: '' };
+    }
+    // 兼容路径：旧响应没有 resultType 字段时，退回按 status / degraded 判定。
     if (body.degraded) {
         return {
-            notice: '模型生成暂不可用，已回退为知识库原文（未做推断）',
+            notice: body.message || '模型生成暂不可用，已回退为知识库原文（未做推断）',
             noticeType: 'warn'
         };
     }
